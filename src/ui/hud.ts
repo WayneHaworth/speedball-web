@@ -1,0 +1,441 @@
+import type { RoomStatus } from '../net/roomClient.ts';
+import type { AnimKey } from '../render/characterRig.ts';
+import type { PlayerArchetype, PlayerRole } from '../sim/constants.ts';
+import type { SimSnapshot } from '../sim/types.ts';
+
+export interface HudCallbacks {
+  onModeSelected: (isMatch: boolean) => void;
+  onDropBall: () => void;
+  onPreviewAnim: (anim: AnimKey) => void;
+  onLightingChange: (
+    key: 'ambient' | 'key' | 'flood' | 'ballSpot' | 'ballCone' | 'pom' | 'tileGap' | 'bevel' | 'ao' | 'rough',
+    val: number,
+  ) => void;
+  onBallSpotColor: (hex: string | 'team') => void;
+  onFloodTrackToggle: (enabled: boolean) => void;
+  onSmokeChange: (key: 'density' | 'speed' | 'height', val: number) => void;
+  onJoinRoom: (code: string) => void;
+  onLeaveRoom: () => void;
+  onSwitchTeam: (team: 0 | 1) => void;
+}
+
+export class GameHUD {
+  private root: HTMLElement;
+  private uiVisible = true;
+  private scoreBlueEl!: HTMLElement;
+  private scoreRedEl!: HTMLElement;
+  private clockMainEl!: HTMLElement;
+  private clockSubEl!: HTMLElement;
+  private bannerEl!: HTMLElement;
+  private bannerTimer = 0;
+  private activeBadgeEl!: HTMLElement;
+  private btnFreeRoam!: HTMLButtonElement;
+  private btnStartMatch!: HTMLButtonElement;
+  private freeRoamTools!: HTMLElement;
+  private rightPanel!: HTMLElement;
+  private backendPill!: HTMLElement;
+  private roomInput!: HTMLInputElement;
+  private roomStatusEl!: HTMLElement;
+  private btnJoinRoom!: HTMLButtonElement;
+  private btnCopyLink!: HTMLButtonElement;
+  private teamRow!: HTMLElement;
+  private btnTeamBlue!: HTMLButtonElement;
+  private btnTeamRed!: HTMLButtonElement;
+  private loadingEl!: HTMLElement;
+  private loadingSubEl!: HTMLElement;
+  private toggleBtn!: HTMLButtonElement;
+  private floodTrackOn = true;
+
+  constructor(container: HTMLElement, cb: HudCallbacks) {
+    this.root = container;
+    this.buildDOM(cb);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement) return;
+      if (e.code === 'KeyH' || e.code === 'Tab') {
+        e.preventDefault();
+        this.toggleUI();
+      }
+    });
+  }
+
+  private buildDOM(cb: HudCallbacks): void {
+    this.root.innerHTML = `
+      <div class="loading-overlay" id="loading-overlay">
+        <div class="loading-title">SPEEDBALL 2 : BRUTAL DELUXE</div>
+        <div class="loading-sub" id="loading-sub">Initializing WebGPU renderer...</div>
+      </div>
+
+      <div class="hud-panel scoreboard hud-hideable">
+        <div class="team-blue">BRUTAL DELUXE</div>
+        <div class="score-num" id="score-blue">0</div>
+        <div class="clock-box">
+          <div class="clock-main" id="clock-main">FREE ROAM</div>
+          <div class="clock-sub" id="clock-sub">INSPECT MODE</div>
+        </div>
+        <div class="score-num" id="score-red">0</div>
+        <div class="team-red">REVOLVER</div>
+      </div>
+
+      <div class="hud-panel left-panel hud-hideable">
+        <div class="section-title">
+          <span>MODE</span>
+          <span class="backend-pill" id="backend-pill">WebGPU</span>
+        </div>
+        <div class="btn-row">
+          <button class="hud-btn active" id="btn-free-roam">Free Roam</button>
+          <button class="hud-btn" id="btn-start-match">Start Match</button>
+        </div>
+
+        <div id="free-roam-tools" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="section-title">PREVIEW ANIMATION</div>
+          <div class="btn-grid">
+            <button class="hud-btn" data-anim="idle">Idle</button>
+            <button class="hud-btn" data-anim="run">Run</button>
+            <button class="hud-btn" data-anim="throw">Throw</button>
+            <button class="hud-btn" data-anim="dive">Dive</button>
+            <button class="hud-btn" data-anim="knockdown">Fall</button>
+            <button class="hud-btn" data-anim="hit">Hit</button>
+          </div>
+          <button class="hud-btn" id="btn-drop-ball">Drop Ball Here</button>
+
+          <div class="section-title">GROUND SMOG</div>
+          <div class="slider-row">
+            <div class="slider-head"><span>Density</span><span id="val-smoke-density">0.55</span></div>
+            <input type="range" id="sl-smoke-density" min="0" max="1.4" step="0.05" value="0.55" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>Drift Speed</span><span id="val-smoke-speed">1.00x</span></div>
+            <input type="range" id="sl-smoke-speed" min="0" max="3" step="0.1" value="1.0" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-head"><span>Smog Height</span><span id="val-smoke-height">0.72m</span></div>
+            <input type="range" id="sl-smoke-height" min="0.2" max="1.6" step="0.04" value="0.72" />
+          </div>
+        </div>
+
+        <div class="section-title" style="margin-top:4px;">PLAY ONLINE (ROOM LINK)</div>
+        <div class="btn-row">
+          <input class="hud-input" id="room-input" placeholder="ROOM CODE" value="BRUTAL" maxlength="16" />
+          <button class="hud-btn" id="btn-join-room" style="flex:0 0 auto;padding:5px 11px;">Join</button>
+        </div>
+        <div class="btn-row" id="team-row" style="display:none;">
+          <button class="hud-btn active" id="btn-team-blue">Blue Team</button>
+          <button class="hud-btn" id="btn-team-red">Red Team</button>
+          <button class="hud-btn" id="btn-copy-link">Copy Link</button>
+        </div>
+        <div class="room-status" id="room-status">Offline solo mode (bots active)</div>
+      </div>
+
+      <div class="hud-panel right-panel hud-hideable" id="right-panel">
+        <div class="section-title">LIGHTING STUDIO</div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Ambient Fill</span><span id="val-ambient">0.75</span></div>
+          <input type="range" id="sl-ambient" min="0" max="2" step="0.05" value="0.75" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Key Light</span><span id="val-key">0.70</span></div>
+          <input type="range" id="sl-key" min="0" max="2" step="0.05" value="0.70" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Pitch Floods</span><span id="val-flood">420</span></div>
+          <input type="range" id="sl-flood" min="0" max="1000" step="10" value="420" />
+        </div>
+
+        <div class="section-title" style="margin-top:4px;">BALL SPOTLIGHT</div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Ball Beam Power</span><span id="val-ball-spot">950</span></div>
+          <input type="range" id="sl-ball-spot" min="0" max="2200" step="20" value="950" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Ball Beam Cone</span><span id="val-ball-cone">16°</span></div>
+          <input type="range" id="sl-ball-cone" min="8" max="36" step="1" value="16" />
+        </div>
+        <div class="color-row">
+          <input type="color" id="ball-spot-color" value="#ff7a1a" title="Custom Ball Spotlight Tint" />
+          <button class="swatch-btn active" data-spot-col="#ff7a1a" style="background:#ff7a1a;" title="Amber Orange"></button>
+          <button class="swatch-btn" data-spot-col="#42c8ff" style="background:#42c8ff;" title="Ice Cyan"></button>
+          <button class="swatch-btn" data-spot-col="#ffb838" style="background:#ffb838;" title="Solar Gold"></button>
+          <button class="swatch-btn" data-spot-col="#ff4050" style="background:#ff4050;" title="Crimson"></button>
+          <button class="swatch-btn" data-spot-col="#b466ff" style="background:#b466ff;" title="Plasma Violet"></button>
+          <button class="hud-btn" id="btn-spot-team" style="padding:3px 6px;font-size:11px;">Team</button>
+        </div>
+        <button class="hud-btn active" id="btn-flood-track">Track Ball: ON</button>
+
+        <div class="section-title" style="margin-top:4px;">STEEL DECK (POM)</div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Tile Gap / Padding</span><span id="val-tile-gap">1.4px</span></div>
+          <input type="range" id="sl-tile-gap" min="0.8" max="12.0" step="0.2" value="1.4" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Floor Depth (POM)</span><span id="val-pom">0.04m</span></div>
+          <input type="range" id="sl-pom" min="0" max="0.16" step="0.005" value="0.04" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Bevel Sharpness</span><span id="val-bevel">0.10x</span></div>
+          <input type="range" id="sl-bevel" min="0" max="3.0" step="0.05" value="0.10" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Trench Darkness</span><span id="val-ao">0.00</span></div>
+          <input type="range" id="sl-ao" min="0" max="1.0" step="0.05" value="0.00" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Steel Roughness</span><span id="val-rough">1.65x</span></div>
+          <input type="range" id="sl-rough" min="0.45" max="2.20" step="0.05" value="1.65" />
+        </div>
+      </div>
+
+      <div class="banner" id="banner"></div>
+
+      <div class="hud-panel active-badge hud-hideable" id="active-badge">
+        FORWARD • HEAVY BRAWLER | Crushing Tackle • Slow Wide Shot
+      </div>
+
+      <div class="hud-panel controls-bar hud-hideable">
+        WASD: Move &nbsp;|&nbsp; SPACE: Shoot / Dive Tackle &nbsp;|&nbsp; E / Shift: Switch &nbsp;|&nbsp; LMB Drag + Wheel: Orbit / Zoom (C Reset) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset
+      </div>
+
+      <button class="hud-btn toggle-ui-btn" id="btn-toggle-ui">Hide UI [H]</button>
+    `;
+
+    this.loadingEl = this.root.querySelector('#loading-overlay')!;
+    this.loadingSubEl = this.root.querySelector('#loading-sub')!;
+    this.scoreBlueEl = this.root.querySelector('#score-blue')!;
+    this.scoreRedEl = this.root.querySelector('#score-red')!;
+    this.clockMainEl = this.root.querySelector('#clock-main')!;
+    this.clockSubEl = this.root.querySelector('#clock-sub')!;
+    this.bannerEl = this.root.querySelector('#banner')!;
+    this.activeBadgeEl = this.root.querySelector('#active-badge')!;
+    this.btnFreeRoam = this.root.querySelector('#btn-free-roam')!;
+    this.btnStartMatch = this.root.querySelector('#btn-start-match')!;
+    this.freeRoamTools = this.root.querySelector('#free-roam-tools')!;
+    this.rightPanel = this.root.querySelector('#right-panel')!;
+    this.backendPill = this.root.querySelector('#backend-pill')!;
+    this.roomInput = this.root.querySelector('#room-input')!;
+    this.roomStatusEl = this.root.querySelector('#room-status')!;
+    this.btnJoinRoom = this.root.querySelector('#btn-join-room')!;
+    this.btnCopyLink = this.root.querySelector('#btn-copy-link')!;
+    this.teamRow = this.root.querySelector('#team-row')!;
+    this.btnTeamBlue = this.root.querySelector('#btn-team-blue')!;
+    this.btnTeamRed = this.root.querySelector('#btn-team-red')!;
+    this.toggleBtn = this.root.querySelector('#btn-toggle-ui')!;
+
+    // Prefill room code from ?room= URL param
+    const urlRoom = new URLSearchParams(window.location.search).get('room');
+    if (urlRoom) this.roomInput.value = urlRoom.toUpperCase();
+
+    this.btnFreeRoam.addEventListener('click', () => cb.onModeSelected(false));
+    this.btnStartMatch.addEventListener('click', () => cb.onModeSelected(true));
+    this.root.querySelector('#btn-drop-ball')!.addEventListener('click', () => cb.onDropBall());
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-anim]').forEach((btn) => {
+      btn.addEventListener('click', () => cb.onPreviewAnim(btn.dataset.anim as AnimKey));
+    });
+
+    const bindSlider = (id: string, valId: string, fmt: (v: number) => string, fn: (v: number) => void) => {
+      const sl = this.root.querySelector<HTMLInputElement>(id)!;
+      const vl = this.root.querySelector<HTMLElement>(valId)!;
+      sl.addEventListener('input', () => {
+        const v = Number(sl.value);
+        vl.textContent = fmt(v);
+        fn(v);
+      });
+    };
+
+    bindSlider('#sl-smoke-density', '#val-smoke-density', (v) => v.toFixed(2), (v) => cb.onSmokeChange('density', v));
+    bindSlider('#sl-smoke-speed', '#val-smoke-speed', (v) => `${v.toFixed(2)}x`, (v) => cb.onSmokeChange('speed', v));
+    bindSlider('#sl-smoke-height', '#val-smoke-height', (v) => `${v.toFixed(2)}m`, (v) => cb.onSmokeChange('height', v));
+
+    bindSlider('#sl-ambient', '#val-ambient', (v) => v.toFixed(2), (v) => cb.onLightingChange('ambient', v));
+    bindSlider('#sl-key', '#val-key', (v) => v.toFixed(2), (v) => cb.onLightingChange('key', v));
+    bindSlider('#sl-flood', '#val-flood', (v) => `${Math.round(v)}`, (v) => cb.onLightingChange('flood', v));
+    bindSlider('#sl-ball-spot', '#val-ball-spot', (v) => `${Math.round(v)}`, (v) => cb.onLightingChange('ballSpot', v));
+    bindSlider('#sl-ball-cone', '#val-ball-cone', (v) => `${Math.round(v)}°`, (v) => cb.onLightingChange('ballCone', v));
+    bindSlider('#sl-pom', '#val-pom', (v) => `${v.toFixed(2)}m`, (v) => cb.onLightingChange('pom', v));
+
+    const colorPicker = this.root.querySelector<HTMLInputElement>('#ball-spot-color')!;
+    const swatches = this.root.querySelectorAll<HTMLButtonElement>('[data-spot-col]');
+    const btnSpotTeam = this.root.querySelector<HTMLButtonElement>('#btn-spot-team')!;
+
+    const clearSpotActive = () => {
+      swatches.forEach((s) => s.classList.remove('active'));
+      btnSpotTeam.classList.remove('active');
+    };
+
+    colorPicker.addEventListener('input', () => {
+      clearSpotActive();
+      cb.onBallSpotColor(colorPicker.value);
+    });
+    swatches.forEach((sw) => {
+      sw.addEventListener('click', () => {
+        const hex = sw.dataset.spotCol || '#42c8ff';
+        colorPicker.value = hex;
+        clearSpotActive();
+        sw.classList.add('active');
+        cb.onBallSpotColor(hex);
+      });
+    });
+    btnSpotTeam.addEventListener('click', () => {
+      clearSpotActive();
+      btnSpotTeam.classList.add('active');
+      cb.onBallSpotColor('team');
+    });
+    bindSlider('#sl-bevel', '#val-bevel', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('bevel', v));
+    bindSlider('#sl-ao', '#val-ao', (v) => v.toFixed(2), (v) => cb.onLightingChange('ao', v));
+    bindSlider('#sl-rough', '#val-rough', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('rough', v));
+
+    // Debounce procedural Tile Gap re-bake slightly while dragging so dragging stays 100% buttery!
+    const slGap = this.root.querySelector<HTMLInputElement>('#sl-tile-gap')!;
+    const vlGap = this.root.querySelector<HTMLElement>('#val-tile-gap')!;
+    let gapTimer: number | undefined;
+    slGap.addEventListener('input', () => {
+      const v = Number(slGap.value);
+      vlGap.textContent = `${v.toFixed(1)}px`;
+      window.clearTimeout(gapTimer);
+      gapTimer = window.setTimeout(() => cb.onLightingChange('tileGap', v), 90);
+    });
+
+    const btnFlood = this.root.querySelector<HTMLButtonElement>('#btn-flood-track')!;
+    btnFlood.addEventListener('click', () => {
+      this.floodTrackOn = !this.floodTrackOn;
+      btnFlood.textContent = `Track Ball: ${this.floodTrackOn ? 'ON' : 'OFF'}`;
+      btnFlood.classList.toggle('active', this.floodTrackOn);
+      cb.onFloodTrackToggle(this.floodTrackOn);
+    });
+
+    this.btnJoinRoom.addEventListener('click', () => {
+      if (this.btnJoinRoom.dataset.connected === '1') {
+        cb.onLeaveRoom();
+      } else {
+        cb.onJoinRoom(this.roomInput.value.trim() || 'BRUTAL');
+      }
+    });
+
+    this.btnTeamBlue.addEventListener('click', () => cb.onSwitchTeam(0));
+    this.btnTeamRed.addEventListener('click', () => cb.onSwitchTeam(1));
+
+    this.btnCopyLink.addEventListener('click', async () => {
+      const code = this.roomInput.value.trim().toUpperCase() || 'BRUTAL';
+      const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(code)}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        this.showBanner('INVITE LINK COPIED!', '#62f2ba', 1.2);
+      } catch {
+        this.showBanner(`ROOM: ${code}`, '#62f2ba', 1.5);
+      }
+    });
+
+    this.toggleBtn.addEventListener('click', () => this.toggleUI());
+  }
+
+  setLoading(msg: string | null): void {
+    if (msg === null) {
+      this.loadingEl.style.opacity = '0';
+      setTimeout(() => {
+        this.loadingEl.style.display = 'none';
+      }, 360);
+    } else {
+      this.loadingSubEl.textContent = msg;
+    }
+  }
+
+  setBackendName(name: string): void {
+    this.backendPill.textContent = name;
+  }
+
+  setRoomStatus(st: RoomStatus): void {
+    if (st.connected) {
+      this.btnJoinRoom.textContent = 'Leave';
+      this.btnJoinRoom.dataset.connected = '1';
+      this.roomInput.value = st.roomCode;
+      this.roomStatusEl.textContent = `Online in room ${st.roomCode} • ${st.playerCount} human(s) connected`;
+      this.roomStatusEl.className = 'room-status online';
+      this.teamRow.style.display = 'flex';
+      this.btnTeamBlue.classList.toggle('active', st.team === 0);
+      this.btnTeamRed.classList.toggle('red-active', st.team === 1);
+
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', st.roomCode);
+      window.history.replaceState({}, '', url.toString());
+    } else {
+      this.btnJoinRoom.textContent = 'Join';
+      this.btnJoinRoom.dataset.connected = '0';
+      this.teamRow.style.display = 'none';
+      if (st.error) {
+        this.roomStatusEl.textContent = st.error;
+        this.roomStatusEl.className = 'room-status error';
+      } else {
+        this.roomStatusEl.textContent = 'Offline solo mode (bots active)';
+        this.roomStatusEl.className = 'room-status';
+      }
+    }
+  }
+
+  toggleUI(): void {
+    this.uiVisible = !this.uiVisible;
+    this.root.classList.toggle('hud-hidden', !this.uiVisible);
+    this.toggleBtn.textContent = this.uiVisible ? 'Hide UI [H]' : 'UI [H]';
+    this.toggleBtn.style.opacity = this.uiVisible ? '0.94' : '0.35';
+  }
+
+  setActivePlayer(role: PlayerRole, arch: PlayerArchetype): void {
+    const prettyRole = role.replace('_', ' ').toUpperCase();
+    if (arch === 'brawler') {
+      this.activeBadgeEl.textContent = `${prettyRole}  •  HEAVY BRAWLER   |   Crushing Tackle  •  Slow Wide Shot`;
+      this.activeBadgeEl.style.color = '#ffd15c';
+      this.activeBadgeEl.style.borderColor = 'rgba(242, 184, 66, 0.85)';
+    } else {
+      this.activeBadgeEl.textContent = `${prettyRole}  •  AGILE STRIKER   |   Fast Sprint  •  Sniper Bank-Shot`;
+      this.activeBadgeEl.style.color = '#5ceaff';
+      this.activeBadgeEl.style.borderColor = 'rgba(66, 219, 255, 0.85)';
+    }
+  }
+
+  showBanner(text: string, color = '#ffe040', duration = 1.4): void {
+    this.bannerEl.textContent = text;
+    this.bannerEl.style.color = color;
+    this.bannerEl.style.opacity = '1';
+    this.bannerTimer = duration;
+  }
+
+  update(dt: number, snap: SimSnapshot): void {
+    const isMatch = snap.mode === 'match';
+    this.btnFreeRoam.classList.toggle('active', !isMatch);
+    this.btnStartMatch.classList.toggle('active', isMatch);
+    this.freeRoamTools.style.display = isMatch ? 'none' : 'flex';
+    this.rightPanel.style.display = isMatch ? 'none' : 'flex';
+
+    this.scoreBlueEl.textContent = String(snap.scoreBlue);
+    this.scoreRedEl.textContent = String(snap.scoreRed);
+
+    if (!isMatch) {
+      this.clockMainEl.textContent = 'FREE ROAM';
+      this.clockMainEl.style.color = '#59e0ff';
+      this.clockSubEl.textContent = 'INSPECT MODE';
+      this.clockSubEl.style.color = '#9bb4d4';
+    } else {
+      const secs = Math.max(0, Math.ceil(snap.timeLeft));
+      const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+      const ss = String(secs % 60).padStart(2, '0');
+      this.clockMainEl.textContent = `${mm}:${ss}`;
+      this.clockMainEl.style.color = '#ffd940';
+      if (snap.multiplierTeam === 0 && snap.multiplierTimer > 0) {
+        this.clockSubEl.textContent = `BLUE x2 (${Math.ceil(snap.multiplierTimer)}s)`;
+        this.clockSubEl.style.color = '#52c7ff';
+      } else if (snap.multiplierTeam === 1 && snap.multiplierTimer > 0) {
+        this.clockSubEl.textContent = `RED x2 (${Math.ceil(snap.multiplierTimer)}s)`;
+        this.clockSubEl.style.color = '#ff5959';
+      } else {
+        this.clockSubEl.textContent = 'SPEEDBALL 2';
+        this.clockSubEl.style.color = '#8ea6c8';
+      }
+    }
+
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= dt;
+      if (this.bannerTimer <= 0) {
+        this.bannerEl.style.opacity = '0';
+      }
+    }
+  }
+}
