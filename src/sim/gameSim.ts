@@ -156,6 +156,167 @@ export function raycastPitch2D(
   return { didHit, t: bestT, nx: bestNx, nz: bestNz };
 }
 
+/**
+ * Shared client-side prediction step for a human-controlled player.
+ * Mirrors GameSim.stepPlayer + processHumanInput kinematics exactly (movement,
+ * aiming/charging, dive launch/slide, dome collision, pitch clamping, facing/yaw)
+ * so remote guests get 0ms local input response with minimal reconciliation error!
+ */
+export function predictLocalPlayerStep(
+  p: PlayerState,
+  hasBall: boolean,
+  dt: number,
+  inp: HumanInput,
+): void {
+  const stats = ARCHETYPE_STATS[p.archetype];
+
+  if (p.throwAnimTimer > 0) p.throwAnimTimer = Math.max(0, p.throwAnimTimer - dt);
+  if (p.tackleCooldown > 0) p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
+  if (p.pickupGraceTimer > 0) p.pickupGraceTimer = Math.max(0, p.pickupGraceTimer - dt);
+  if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt * 4.5);
+
+  let desiredX = 0;
+  let desiredZ = 0;
+
+  if (p.stunTimer > 0) {
+    p.stunTimer = Math.max(0, p.stunTimer - dt);
+    p.vx = moveToward(p.vx, 0, 16.0 * dt);
+    p.vz = moveToward(p.vz, 0, 16.0 * dt);
+  } else if (p.tackleTimer > 0) {
+    p.tackleTimer = Math.max(0, p.tackleTimer - dt);
+    const tNorm = clamp(p.tackleTimer / Math.max(stats.diveDuration, 0.01), 0, 1);
+    const diveSpd = lerp(stats.diveSpeed * 0.72, stats.diveSpeed, tNorm);
+    p.vx = p.tackleDirX * diveSpd;
+    p.vz = p.tackleDirZ * diveSpd;
+    if (p.tackleTimer <= 0 && !p.tackleHitDone) {
+      p.tackleWhiffed = true;
+      p.tackleRecoverTimer = TACKLE_WHIFF_RECOVER;
+    }
+  } else if (p.tackleRecoverTimer > 0) {
+    p.tackleRecoverTimer = Math.max(0, p.tackleRecoverTimer - dt);
+    p.vx = moveToward(p.vx, 0, 15.5 * dt);
+    p.vz = moveToward(p.vz, 0, 15.5 * dt);
+    if (p.tackleRecoverTimer <= 0) p.tackleWhiffed = false;
+  } else {
+    let mx = inp.moveX;
+    let mz = inp.moveZ;
+    const mlen = Math.hypot(mx, mz);
+    if (mlen > 1) {
+      mx /= mlen;
+      mz /= mlen;
+    }
+
+    if (hasBall) {
+      if (inp.primaryHeld) {
+        if (!p.isCharging) {
+          p.isCharging = true;
+          p.chargeRatio = 0;
+          if (mlen > 0.25) {
+            p.aimX = mx / mlen;
+            p.aimZ = mz / mlen;
+          } else {
+            p.aimX = p.facingX;
+            p.aimZ = p.facingZ;
+          }
+        }
+        p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
+
+        if (inp.useMouseAim) {
+          const tx = inp.aimWorldX - p.x;
+          const tz = inp.aimWorldZ - p.z;
+          const tl = Math.hypot(tx, tz);
+          if (tl > 0.25) {
+            p.aimX = tx / tl;
+            p.aimZ = tz / tl;
+          }
+          desiredX = mx;
+          desiredZ = mz;
+        } else {
+          const turnRate = 2.15;
+          if (Math.abs(inp.steerX) > 0.05) {
+            const ang = -inp.steerX * turnRate * dt;
+            const c = Math.cos(ang);
+            const s = Math.sin(ang);
+            const nx = p.aimX * c + p.aimZ * s;
+            const nz = -p.aimX * s + p.aimZ * c;
+            const nl = Math.hypot(nx, nz) || 1;
+            p.aimX = nx / nl;
+            p.aimZ = nz / nl;
+          }
+          desiredX = p.aimX * (-inp.steerZ * 0.45);
+          desiredZ = p.aimZ * (-inp.steerZ * 0.45);
+        }
+      } else if (p.isCharging) {
+        p.isCharging = false;
+        p.chargeRatio = 0;
+        p.throwAnimTimer = 0.32;
+        desiredX = mx;
+        desiredZ = mz;
+      } else {
+        desiredX = mx;
+        desiredZ = mz;
+      }
+    } else {
+      p.isCharging = false;
+      p.chargeRatio = 0;
+      if (inp.primaryJustPressed && p.tackleCooldown <= 0) {
+        const dx = mlen > 0.2 ? mx / mlen : p.facingX;
+        const dz = mlen > 0.2 ? mz / mlen : p.facingZ;
+        const dlen = Math.hypot(dx, dz);
+        p.tackleDirX = dlen > 0.1 ? dx / dlen : p.facingX;
+        p.tackleDirZ = dlen > 0.1 ? dz / dlen : p.facingZ;
+        p.facingX = p.tackleDirX;
+        p.facingZ = p.tackleDirZ;
+        p.yaw = Math.atan2(-p.facingX, -p.facingZ);
+        p.tackleTimer = stats.diveDuration;
+        p.tackleCooldown = TACKLE_COOLDOWN;
+        p.tackleHitDone = false;
+        p.tackleWhiffed = false;
+      }
+      desiredX = mx;
+      desiredZ = mz;
+    }
+
+    let maxSpd = hasBall ? stats.carrySpeed : stats.moveSpeed;
+    if (p.isCharging) maxSpd *= 0.68;
+    p.vx = moveToward(p.vx, desiredX * maxSpd, stats.accel * dt);
+    p.vz = moveToward(p.vz, desiredZ * maxSpd, stats.accel * dt);
+  }
+
+  p.x += p.vx * dt;
+  p.z += p.vz * dt;
+
+  // Collide smoothly with Bounce Domes
+  for (const dome of BOUNCE_DOMES) {
+    const dx = p.x - dome.x;
+    const dz = p.z - dome.z;
+    const dist = Math.hypot(dx, dz);
+    const minD = dome.radius + 0.52;
+    if (dist < minD && dist > 0.0001) {
+      const nx = dx / dist;
+      const nz = dz / dist;
+      p.x = dome.x + nx * minD;
+      p.z = dome.z + nz * minD;
+    }
+  }
+
+  // Clamp inside pitch bounds
+  p.x = clamp(p.x, -PITCH_HALF_W + 0.65, PITCH_HALF_W - 0.65);
+  p.z = clamp(p.z, -PITCH_HALF_L + 0.65, PITCH_HALF_L - 0.65);
+
+  const hspeed = Math.hypot(p.vx, p.vz);
+  if (p.isCharging && hasBall && Math.hypot(p.aimX, p.aimZ) > 0.01) {
+    const len = Math.hypot(p.aimX, p.aimZ);
+    p.facingX = p.aimX / len;
+    p.facingZ = p.aimZ / len;
+  } else if (hspeed > 0.6 && p.stunTimer <= 0) {
+    p.facingX = p.vx / hspeed;
+    p.facingZ = p.vz / hspeed;
+  }
+  const targetYaw = Math.atan2(-p.facingX, -p.facingZ);
+  p.yaw = lerpAngle(p.yaw, targetYaw, Math.min(1, (p.isCharging ? 22.0 : stats.turnSpeed) * dt));
+}
+
 export interface HumanSession {
   clientId: string;
   team: 0 | 1;
@@ -203,6 +364,7 @@ export class GameSim {
 
   players: PlayerState[] = [];
   humans = new Map<string, HumanSession>();
+  private lastProcessedInputSeq = new Map<string, number>();
   private pendingEvents: SimEvent[] = [];
 
   constructor() {
@@ -281,6 +443,7 @@ export class GameSim {
 
   removeHuman(clientId: string): void {
     this.humans.delete(clientId);
+    this.lastProcessedInputSeq.delete(clientId);
     this.syncHumanAssignments();
   }
 
@@ -567,9 +730,13 @@ export class GameSim {
       }
     }
 
-    // Handle manual player switches & match auto-switching
+    // Handle manual player switches, input acks & match auto-switching
     for (const h of this.humans.values()) {
       const inp = inputs.get(h.clientId);
+      if (inp?.seq !== undefined) {
+        const prevSeq = this.lastProcessedInputSeq.get(h.clientId) ?? 0;
+        if (inp.seq > prevSeq) this.lastProcessedInputSeq.set(h.clientId, inp.seq);
+      }
       if (inp?.switchJustPressed) {
         this.switchHumanPlayer(h);
       }
@@ -593,6 +760,10 @@ export class GameSim {
   }
 
   getSnapshot(): SimSnapshot {
+    const lastInputSeq: Record<string, number> = {};
+    for (const [id, seq] of this.lastProcessedInputSeq.entries()) {
+      lastInputSeq[id] = seq;
+    }
     return {
       tick: this.tick,
       mode: this.mode,
@@ -608,6 +779,7 @@ export class GameSim {
       ball: { ...this.ball },
       players: this.players.map((p) => ({ ...p })),
       events: this.pendingEvents,
+      lastInputSeq,
     };
   }
 

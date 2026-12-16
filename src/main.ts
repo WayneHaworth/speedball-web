@@ -5,8 +5,8 @@ import { ArenaScene } from './render/arenaScene.ts';
 import { CameraRig } from './render/cameraRig.ts';
 import { loadCharacterAssets, PlayerRigView } from './render/characterRig.ts';
 import { ROSTER_4V4 } from './sim/constants.ts';
-import { GameSim } from './sim/gameSim.ts';
-import type { HumanInput, SimSnapshot } from './sim/types.ts';
+import { GameSim, predictLocalPlayerStep } from './sim/gameSim.ts';
+import type { HumanInput, PlayerState, SimSnapshot } from './sim/types.ts';
 import { GameHUD } from './ui/hud.ts';
 
 async function bootstrap(): Promise<void> {
@@ -36,11 +36,28 @@ async function bootstrap(): Promise<void> {
   let prevSnap: SimSnapshot = localSim.getSnapshot();
   let latestSnap: SimSnapshot = localSim.getSnapshot();
   let netInterpTime = 0;
-  let guestInputAccum = 0;
-  const NET_SNAP_INTERVAL = 1 / 30;
-  const GUEST_INPUT_INTERVAL = 1 / 45;
+  const NET_SNAP_INTERVAL = 1 / 60;
   let pendingOnlineEvents: SimSnapshot['events'] = [];
-  let pendingHostBroadcastEvents: SimSnapshot['events'] = [];
+
+  // Guest Client-Side Prediction & Reconciliation state (0ms local input feel!)
+  let clientInputSeq = 0;
+  let primaryPressSeq = 0;
+  let switchPressSeq = 0;
+  let guestSimAccum = 0;
+  let predictedPlayer: PlayerState | null = null;
+  let prevPredictedPlayer: PlayerState | null = null;
+  let predErrX = 0;
+  let predErrZ = 0;
+  const pendingInputs: { seq: number; input: HumanInput }[] = [];
+
+  const resetGuestPrediction = (): void => {
+    predictedPlayer = null;
+    prevPredictedPlayer = null;
+    predErrX = 0;
+    predErrZ = 0;
+    guestSimAccum = 0;
+    pendingInputs.length = 0;
+  };
 
   const lerpAngle = (a: number, b: number, t: number): number => {
     let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -131,6 +148,7 @@ async function bootstrap(): Promise<void> {
     onJoinRoom: (code) => roomClient.connect(code),
     onLeaveRoom: () => {
       roomClient.disconnect();
+      resetGuestPrediction();
       prevSnap = localSim.getSnapshot();
       latestSnap = localSim.getSnapshot();
     },
@@ -148,12 +166,64 @@ async function bootstrap(): Promise<void> {
 
   roomClient.onStatusChange = (st) => {
     hud.setRoomStatus(st);
+    if (!st.connected || st.role !== 'guest') {
+      resetGuestPrediction();
+    }
+  };
+  roomClient.onEvents = (evs) => {
+    if (evs.length > 0) pendingOnlineEvents.push(...evs);
   };
   roomClient.onSnapshot = (snap) => {
     prevSnap = latestSnap;
     latestSnap = snap;
     netInterpTime = 0;
     if (snap.events.length > 0) pendingOnlineEvents.push(...snap.events);
+
+    // Reconcile guest's locally predicted player against Host's authoritative snapshot
+    if (isGuest()) {
+      const cid = roomClient.status.clientId;
+      const authP = snap.players.find((p) => p.controlledBy === cid);
+      if (!authP) {
+        resetGuestPrediction();
+        return;
+      }
+      const ackSeq = snap.lastInputSeq?.[cid] ?? 0;
+      while (pendingInputs.length > 0 && pendingInputs[0].seq <= ackSeq) {
+        pendingInputs.shift();
+      }
+
+      const rec: PlayerState = { ...authP };
+      let hasBall = snap.ball.carrierId === authP.id;
+      for (const entry of pendingInputs) {
+        const wasCharging = rec.isCharging;
+        predictLocalPlayerStep(rec, hasBall, FIXED_DT, entry.input);
+        if (hasBall && wasCharging && !rec.isCharging) {
+          hasBall = false;
+        }
+      }
+
+      if (!predictedPlayer || predictedPlayer.id !== authP.id) {
+        predictedPlayer = rec;
+        prevPredictedPlayer = { ...rec };
+        predErrX = 0;
+        predErrZ = 0;
+      } else {
+        const visX = predictedPlayer.x + predErrX;
+        const visZ = predictedPlayer.z + predErrZ;
+        const errX = visX - rec.x;
+        const errZ = visZ - rec.z;
+        const errDist = Math.hypot(errX, errZ);
+        if (errDist > 3.5) {
+          predErrX = 0;
+          predErrZ = 0;
+          prevPredictedPlayer = { ...rec };
+        } else if (errDist > 0.015) {
+          predErrX = errX;
+          predErrZ = errZ;
+        }
+        predictedPlayer = rec;
+      }
+    }
   };
   roomClient.onGuestJoin = (clientId, preferredTeam) => {
     const session = localSim.addHuman(clientId, preferredTeam);
@@ -204,9 +274,13 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement) return;
     if (!keys.has(e.code)) {
-      if (e.code === 'Space') primaryJustPressed = true;
+      if (e.code === 'Space') {
+        primaryJustPressed = true;
+        primaryPressSeq++;
+      }
       if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         switchJustPressed = true;
+        switchPressSeq++;
       }
       if (e.code === 'KeyR') {
         if (isGuest()) {
@@ -274,6 +348,9 @@ async function bootstrap(): Promise<void> {
     }
 
     const inp: HumanInput = {
+      seq: ++clientInputSeq,
+      primaryPressSeq,
+      switchPressSeq,
       moveX,
       moveZ,
       steerX: ix,
@@ -304,12 +381,30 @@ async function bootstrap(): Promise<void> {
     let renderAlpha = 1.0;
 
     if (isGuest()) {
-      guestInputAccum += rawDt;
-      if (guestInputAccum >= GUEST_INPUT_INTERVAL || primaryJustPressed || switchJustPressed) {
-        guestInputAccum = 0;
+      // 60Hz local client-side prediction + 60Hz unreliable UDP input streaming!
+      guestSimAccum += rawDt;
+      if (guestSimAccum > FIXED_DT * 4) guestSimAccum = FIXED_DT * 4;
+      while (guestSimAccum >= FIXED_DT) {
         const inp = buildCurrentInput();
         roomClient.sendInput(inp);
+        pendingInputs.push({ seq: inp.seq ?? 0, input: inp });
+        if (pendingInputs.length > 48) pendingInputs.shift();
+
+        if (predictedPlayer) {
+          prevPredictedPlayer = { ...predictedPlayer };
+          const hasBall = latestSnap.ball.carrierId === predictedPlayer.id && predictedPlayer.throwAnimTimer <= 0;
+          predictLocalPlayerStep(predictedPlayer, hasBall, FIXED_DT, inp);
+        }
+        guestSimAccum -= FIXED_DT;
       }
+
+      // Smoothly bleed away any tiny reconciliation offset (~70ms exponential decay)
+      const errDecay = Math.exp(-rawDt * 18.0);
+      predErrX *= errDecay;
+      predErrZ *= errDecay;
+      if (Math.abs(predErrX) < 0.002) predErrX = 0;
+      if (Math.abs(predErrZ) < 0.002) predErrZ = 0;
+
       netInterpTime += rawDt;
       renderAlpha = Math.min(1.0, netInterpTime / NET_SNAP_INTERVAL);
       if (pendingOnlineEvents.length > 0) {
@@ -326,14 +421,10 @@ async function bootstrap(): Promise<void> {
         latestSnap = localSim.step(FIXED_DT, map);
         if (latestSnap.events.length > 0) {
           frameEvents.push(...latestSnap.events);
-          if (isHost()) pendingHostBroadcastEvents.push(...latestSnap.events);
         }
-        if (isHost() && localSim.tick % 2 === 0) {
-          roomClient.broadcastSnapshot({
-            ...latestSnap,
-            events: pendingHostBroadcastEvents,
-          });
-          pendingHostBroadcastEvents = [];
+        if (isHost()) {
+          // 60Hz authoritative broadcast over unreliable UDP channel (+ reliable events)
+          roomClient.broadcastSnapshot(latestSnap);
         }
         accumulator -= FIXED_DT;
       }
@@ -341,6 +432,31 @@ async function bootstrap(): Promise<void> {
     }
 
     const renderSnap = buildInterpolatedSnap(prevSnap, latestSnap, renderAlpha);
+
+    // Splice Guest's 0ms sub-frame predicted player (+ carried ball in hand!) into renderSnap
+    if (isGuest() && predictedPlayer) {
+      const pa = prevPredictedPlayer ?? predictedPlayer;
+      const pb = predictedPlayer;
+      const gt = Math.max(0, Math.min(1, guestSimAccum / FIXED_DT));
+      const predView: PlayerState = {
+        ...pb,
+        x: pa.x + (pb.x - pa.x) * gt + predErrX,
+        z: pa.z + (pb.z - pa.z) * gt + predErrZ,
+        yaw: lerpAngle(pa.yaw, pb.yaw, gt),
+        chargeRatio: pa.chargeRatio + (pb.chargeRatio - pa.chargeRatio) * gt,
+      };
+      const idx = renderSnap.players.findIndex((p) => p.id === pb.id);
+      if (idx >= 0) {
+        renderSnap.players[idx] = predView;
+      }
+      if (renderSnap.ball.carrierId === pb.id && pb.throwAnimTimer <= 0) {
+        const rx = -predView.facingZ;
+        const rz = predView.facingX;
+        renderSnap.ball.x = predView.x + predView.facingX * 0.42 + rx * 0.34;
+        renderSnap.ball.y = 1.12;
+        renderSnap.ball.z = predView.z + predView.facingZ * 0.42 + rz * 0.34;
+      }
+    }
 
     // Trigger HUD banners, camera shake, and hit-stop from events
     for (const ev of frameEvents) {

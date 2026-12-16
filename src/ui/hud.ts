@@ -389,6 +389,7 @@ export class GameHUD {
       this.btnJoinRoom.dataset.connected = '1';
       this.roomStatusEl.textContent = `Connecting P2P room ${st.roomCode}...`;
       this.roomStatusEl.className = 'room-status';
+      this.roomStatusEl.style.color = '';
       this.teamRow.style.display = 'none';
       return;
     }
@@ -397,8 +398,22 @@ export class GameHUD {
       this.btnJoinRoom.dataset.connected = '1';
       this.roomInput.value = st.roomCode;
       const roleLabel = st.role === 'host' ? 'Hosting' : 'Joined';
-      this.roomStatusEl.textContent = `${roleLabel} ${st.roomCode} (P2P) • ${st.playerCount} player(s)`;
+      const netTag =
+        st.role === 'host'
+          ? '60Hz UDP'
+          : st.pingMs !== undefined
+            ? `${st.pingMs}ms ${st.udpReady ? 'UDP' : 'TCP'}`
+            : st.udpReady
+              ? 'UDP'
+              : 'P2P';
+      this.roomStatusEl.textContent = `${roleLabel} ${st.roomCode} (${netTag}) • ${st.playerCount} player(s)`;
       this.roomStatusEl.className = 'room-status online';
+      if (st.role === 'guest' && st.pingMs !== undefined) {
+        this.roomStatusEl.style.color =
+          st.pingMs < 60 ? '#6cf7b8' : st.pingMs < 120 ? '#ffd15c' : '#ff7b7b';
+      } else {
+        this.roomStatusEl.style.color = '';
+      }
       this.teamRow.style.display = 'flex';
       this.btnTeamBlue.classList.toggle('active', st.team === 0);
       this.btnTeamRed.classList.toggle('red-active', st.team === 1);
@@ -410,6 +425,7 @@ export class GameHUD {
       this.btnJoinRoom.textContent = 'Join';
       this.btnJoinRoom.dataset.connected = '0';
       this.teamRow.style.display = 'none';
+      this.roomStatusEl.style.color = '';
       if (st.error) {
         this.roomStatusEl.textContent = st.error;
         this.roomStatusEl.className = 'room-status error';

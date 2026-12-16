@@ -5,6 +5,11 @@ export type GameMode = 'free_roam' | 'match';
 export type PlayerAnimState = 'idle' | 'run' | 'throw' | 'dive' | 'knockdown' | 'hit';
 
 export interface HumanInput {
+  /** Monotonic input sequence number for client-side prediction & reconciliation */
+  seq?: number;
+  /** Monotonic edge counters so tap presses survive unreliable UDP packet loss */
+  primaryPressSeq?: number;
+  switchPressSeq?: number;
   /** World-space movement vector (already rotated by player's camera yaw) */
   moveX: number;
   moveZ: number;
@@ -117,4 +122,6 @@ export interface SimSnapshot {
   ball: BallState;
   players: PlayerState[];
   events: SimEvent[];
+  /** Latest input sequence processed by host per connected human clientId */
+  lastInputSeq?: Record<string, number>;
 }
