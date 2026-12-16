@@ -1071,14 +1071,15 @@ export class GameSim {
         (this.mode === 'match' && this.kickoffPause <= 0 && !this.matchOver)) &&
       !throwerLocked &&
       p.stunTimer <= 0 &&
-      p.tackleTimer <= 0 &&
-      p.tackleRecoverTimer <= 0 &&
       this.ball.carrierId < 0 &&
       this.ball.pickupLockTimer <= 0;
 
     if (canPick) {
+      const isActivelySliding = p.tackleTimer > 0;
+      const isSlideRecovering = p.tackleRecoverTimer > 0;
       const flatDist = Math.hypot(p.x - this.ball.x, p.z - this.ball.z);
       const volleyPrimed =
+        !isActivelySliding &&
         p.controlledBy !== null &&
         (p.volleyBufferTimer > 0 || (p.volleyStance && Boolean(humanInput?.primaryHeld)));
       const catchR = volleyPrimed
@@ -1087,8 +1088,16 @@ export class GameSim {
           ? 1.55
           : p.role === 'keeper'
             ? 1.48
-            : PICKUP_RADIUS;
-      const maxH = volleyPrimed ? 3.0 : freeRoamTeammateCatch || p.role === 'keeper' ? 2.4 : 1.9;
+            : isActivelySliding
+              ? 1.45
+              : PICKUP_RADIUS;
+      const maxH = volleyPrimed
+        ? 3.0
+        : freeRoamTeammateCatch || p.role === 'keeper'
+          ? 2.4
+          : isActivelySliding
+            ? 1.55
+            : 1.9;
       if (flatDist < catchR && this.ball.y < maxH) {
         if (volleyPrimed) {
           this.executeVolley(p);
@@ -1111,6 +1120,14 @@ export class GameSim {
         p.volleyStance = false;
         p.volleyBufferTimer = 0;
         p.volleyHoldTime = 0;
+
+        // Clean sliding scoop: cancel whiff penalty and transition smoothly out of the dive with the ball!
+        if (isActivelySliding || isSlideRecovering) {
+          p.tackleHitDone = true;
+          p.tackleWhiffed = false;
+          p.tackleTimer = Math.min(p.tackleTimer, 0.14);
+          p.tackleRecoverTimer = Math.min(p.tackleRecoverTimer, 0.08);
+        }
 
         // In Free Roam, immediately switch control to the teammate who caught your pass!
         if (freeRoamTeammateCatch) {
@@ -1990,12 +2007,15 @@ export class GameSim {
     if (this.ball.carrierId >= 0) {
       const c = this.players[this.ball.carrierId];
       if (c) {
-        // Ball rests right by carrier's right hand
+        // Ball rests right by carrier's right hand (tucked low while sliding on a diving scoop!)
         const rx = -c.facingZ;
         const rz = c.facingX;
-        this.ball.x = c.x + c.facingX * 0.42 + rx * 0.34;
-        this.ball.y = 1.12;
-        this.ball.z = c.z + c.facingZ * 0.42 + rz * 0.34;
+        const sliding = c.tackleTimer > 0;
+        const fwdOff = sliding ? 0.62 : 0.42;
+        const sideOff = sliding ? 0.22 : 0.34;
+        this.ball.x = c.x + c.facingX * fwdOff + rx * sideOff;
+        this.ball.y = sliding ? 0.52 : 1.12;
+        this.ball.z = c.z + c.facingZ * fwdOff + rz * sideOff;
         this.ball.vx = c.vx;
         this.ball.vy = 0;
         this.ball.vz = c.vz;
