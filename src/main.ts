@@ -134,7 +134,7 @@ async function bootstrap(): Promise<void> {
       rig?.playPreview(anim);
     },
     onFpsCapToggle: () => {
-      fpsCap = fpsCap > 0 ? 0 : 60;
+      fpsCap = fpsCap > 0 ? 0 : 120;
       nextFrameAt = 0;
     },
     onLightingChange: (key, val) => {
@@ -348,10 +348,10 @@ async function bootstrap(): Promise<void> {
 
   // Main 60Hz fixed-step sim + render loop
   let lastTime = performance.now();
-  // Frame cap: render at most FPS_CAP times a second (default 60; ?fps=0 uncaps, ?fps=120 etc. to change).
+  // Frame cap: render at most fpsCap times a second (default 120; ?fps=0 uncaps, ?fps=60 etc. to change).
   // Uses a running schedule rather than "skip if < 16.7ms" so 144 Hz screens still land close to 60, not 48.
   const fpsParam = new URLSearchParams(window.location.search).get('fps');
-  let fpsCap = fpsParam !== null && !Number.isNaN(Number(fpsParam)) ? Number(fpsParam) : 60;
+  let fpsCap = fpsParam !== null && !Number.isNaN(Number(fpsParam)) ? Number(fpsParam) : 120;
   let nextFrameAt = 0;
   // FPS readout: count rendered frames over half-second windows
   let fpsWindowStart = performance.now();

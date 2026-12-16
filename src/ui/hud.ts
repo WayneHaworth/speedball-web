@@ -92,7 +92,7 @@ export class GameHUD {
         <div class="section-title">
           <span>MODE</span>
           <span class="pill-row">
-            <span class="backend-pill fps-pill" id="fps-pill" title="Frame cap: 60">-- fps</span>
+            <span class="backend-pill fps-pill" id="fps-pill" title="Frame cap: 120">-- fps</span>
             <span class="backend-pill" id="backend-pill">WebGPU</span>
           </span>
         </div>
