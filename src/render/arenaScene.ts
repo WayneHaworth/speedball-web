@@ -981,6 +981,10 @@ export class ArenaScene {
     this.deck.grime.value = v;
   }
 
+  setDeckGrimeOpacity(v: number): void {
+    this.deck.grimeOpacity.value = v;
+  }
+
   setDeckGrimeScale(v: number): void {
     this.deck.grimeScale.value = v;
   }

@@ -132,8 +132,9 @@ export function createDeckTextures(initialSeamGap = 1.4): DeckTextures {
           const dx = Math.min(lx, S - 1 - lx);
           const minEdge = Math.min(dx, dy);
 
-          // Gentle large-scale unevenness + faint brushed grain
-          let h = 0.95 + (noise(lx / 96 + k * 7, ly / 96) - 0.5) * 0.025 + Math.sin(ly * 0.9 + lx * 0.02) * 0.0025;
+          // Flat plate top. (No noise in the height: value-noise slopes turn into a blocky grid once the
+          // normal map amplifies them. Surface variation lives in colour/roughness and the shader grime instead.)
+          let h = 0.95;
 
           // Chamfered panel seam
           if (minEdge < gapOuter) {
@@ -235,7 +236,7 @@ export function createDeckTextures(initialSeamGap = 1.4): DeckTextures {
 
           const ao = 0.24 + smoothstep(0.04, 0.85, c) * 0.76;
           const recess = 1 - smoothstep(0.1, 0.72, c);
-          const rough = 0.42 + (roughNoise(lx / 40 + k * 5, ly / 40) - 0.5) * 0.12 + recess * 0.45;
+          const rough = 0.42 + (roughNoise(lx / 220 + k * 5, ly / 220) - 0.5) * 0.06 + recess * 0.45;
           const metal = 0.18 * (1 - recess);
           surfaceData[p] = Math.round(c * 255);
           surfaceData[p + 1] = Math.round(ao * 255);
@@ -268,8 +269,8 @@ export function createDeckTextures(initialSeamGap = 1.4): DeckTextures {
     for (let i = 0; i < A * A; i++) {
       const h = heightBuf[i];
       const p = i * 4;
-      const n = noise((i % A) / 160, Math.floor(i / A) / 160);
-      const shade = 0.93 + n * 0.14;
+      const n = noise((i % A) / 300, Math.floor(i / A) / 300);
+      const shade = 0.96 + n * 0.08;
       px[p] = Math.min(255, px[p] * shade);
       px[p + 1] = Math.min(255, px[p + 1] * shade);
       px[p + 2] = Math.min(255, px[p + 2] * shade);

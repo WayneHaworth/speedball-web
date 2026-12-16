@@ -13,7 +13,7 @@ export interface HudCallbacks {
   onLightingChange: (
     key:
       | 'ambient' | 'key' | 'flood' | 'ballSpot' | 'ballCone' | 'pom' | 'tileGap' | 'bevel' | 'ao' | 'rough'
-      | 'variety' | 'tintVar' | 'grime' | 'grimeScale' | 'decals' | 'bolts',
+      | 'variety' | 'tintVar' | 'grime' | 'grimeOpacity' | 'grimeScale' | 'decals' | 'bolts',
     val: number,
   ) => void;
   onBallSpotColor: (hex: string | 'team') => void;
@@ -247,20 +247,24 @@ export class GameHUD {
           <input type="range" id="sl-tint-var" min="0" max="1" step="0.05" value="0.50" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Grime</span><span id="val-grime">0.45</span></div>
-          <input type="range" id="sl-grime" min="0" max="1" step="0.05" value="0.45" />
+          <div class="slider-head"><span>Grime</span><span id="val-grime">0.25</span></div>
+          <input type="range" id="sl-grime" min="0" max="1" step="0.05" value="0.25" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Grime Patch Size</span><span id="val-grime-scale">8m</span></div>
-          <input type="range" id="sl-grime-scale" min="2" max="30" step="0.5" value="8" />
+          <div class="slider-head"><span>Grime Opacity</span><span id="val-grime-opacity">1.00</span></div>
+          <input type="range" id="sl-grime-opacity" min="0" max="1.6" step="0.05" value="1.00" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Scuff Decals</span><span id="val-decals">24</span></div>
-          <input type="range" id="sl-decals" min="0" max="80" step="1" value="24" />
+          <div class="slider-head"><span>Grime Patch Size</span><span id="val-grime-scale">9.5m</span></div>
+          <input type="range" id="sl-grime-scale" min="2" max="30" step="0.5" value="9.5" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Bolt Heads</span><span id="val-bolts">1.00x</span></div>
-          <input type="range" id="sl-bolts" min="0" max="1.6" step="0.05" value="1.00" />
+          <div class="slider-head"><span>Scuff Decals</span><span id="val-decals">12</span></div>
+          <input type="range" id="sl-decals" min="0" max="80" step="1" value="12" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Bolt Heads</span><span id="val-bolts">0.50x</span></div>
+          <input type="range" id="sl-bolts" min="0" max="1.6" step="0.05" value="0.50" />
         </div>
       </div>
 
@@ -398,6 +402,7 @@ export class GameHUD {
     bindSlider('#sl-variety', '#val-variety', (v) => v.toFixed(2), (v) => cb.onLightingChange('variety', v));
     bindSlider('#sl-tint-var', '#val-tint-var', (v) => v.toFixed(2), (v) => cb.onLightingChange('tintVar', v));
     bindSlider('#sl-grime', '#val-grime', (v) => v.toFixed(2), (v) => cb.onLightingChange('grime', v));
+    bindSlider('#sl-grime-opacity', '#val-grime-opacity', (v) => v.toFixed(2), (v) => cb.onLightingChange('grimeOpacity', v));
     bindSlider('#sl-grime-scale', '#val-grime-scale', (v) => `${v.toFixed(1)}m`, (v) => cb.onLightingChange('grimeScale', v));
     bindSlider('#sl-decals', '#val-decals', (v) => `${Math.round(v)}`, (v) => cb.onLightingChange('decals', v));
     bindSlider('#sl-bolts', '#val-bolts', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('bolts', v));

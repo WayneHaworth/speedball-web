@@ -70,18 +70,20 @@ interface DecalSpot {
 export class DeckFloor {
   readonly group = new THREE.Group();
   readonly tintVar = uniform(0.5);
-  readonly grime = uniform(0.45);
-  readonly grimeScale = uniform(1 / 8);
+  readonly grime = uniform(0.25);
+  readonly grimeScale = uniform(1 / 9.5);
+  /** How dark the grime gets where it lies (Grime controls how much area it covers). */
+  readonly grimeOpacity = uniform(1.0);
 
   private tex: DeckTextures;
   private panelVecs: THREE.Vector4[] = [];
   private panelRand: number[][] = [];
   private variety = 0.7;
   private bolts: THREE.InstancedMesh;
-  private boltScale = 1.0;
+  private boltScale = 0.5;
   private decalMeshes: THREE.InstancedMesh[] = [];
   private decalSpots: DecalSpot[] = [];
-  private decalCount = 24;
+  private decalCount = 12;
 
   constructor(u: DeckUniforms) {
     this.tex = createDeckTextures(1.4);
@@ -165,6 +167,7 @@ export class DeckFloor {
     const tintVar = this.tintVar;
     const grimeAmt = this.grime;
     const grimeScale = this.grimeScale;
+    const grimeOpacity = this.grimeOpacity;
 
     const mat = new MeshStandardNodeMaterial();
 
@@ -234,7 +237,8 @@ export class DeckFloor {
     const patch = clamp(n1.mul(1.1).add(0.1), 0, 1).mul(n2.mul(0.35).add(0.75));
     const seamGrime = float(1).sub(surf.g).mul(0.6);
     const grimeMask = clamp(patch.add(seamGrime).mul(grimeAmt), 0, 1);
-    albedo = mix(albedo, albedo.mul(vec3(0.42, 0.4, 0.37)), grimeMask);
+    const grimeDark = clamp(grimeMask.mul(grimeOpacity), 0, 1);
+    albedo = mix(albedo, albedo.mul(vec3(0.42, 0.4, 0.37)), grimeDark);
 
     const ao = mix(float(1), surf.g, u.cavityAo);
     albedo = albedo.mul(ao);
@@ -285,7 +289,7 @@ export class DeckFloor {
     redM = redM.mul(paintOn).mul(0.86);
     blueM = blueM.mul(paintOn).mul(0.86);
     yellowM = yellowM.mul(paintOn).mul(0.82);
-    const paintWear = float(1).sub(grimeMask.mul(0.45));
+    const paintWear = float(1).sub(grimeDark.mul(0.45));
     albedo = mix(albedo, color(0xd2e4f8), whiteM.mul(paintWear));
     albedo = mix(albedo, color(0xff5252), redM.mul(paintWear));
     albedo = mix(albedo, color(0x48a8ff), blueM.mul(paintWear));
@@ -294,7 +298,7 @@ export class DeckFloor {
 
     mat.colorNode = albedo;
     mat.roughnessNode = clamp(
-      mix(surf.b.mul(u.roughScale).add(tintF.mul(0.06)).add(grimeMask.mul(0.18)), float(0.85), paint),
+      mix(surf.b.mul(u.roughScale).add(tintF.mul(0.06)).add(grimeDark.mul(0.18)), float(0.85), paint),
       0.12,
       0.98,
     );
