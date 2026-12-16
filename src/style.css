@@ -132,6 +132,31 @@ body {
   border: 1px solid rgba(98, 242, 186, 0.45);
 }
 
+.pill-row {
+  display: flex;
+  gap: 4px;
+}
+
+.fps-pill {
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  background: rgba(89, 224, 255, 0.12);
+  color: #8fe6ff;
+  border-color: rgba(89, 224, 255, 0.4);
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.fps-pill:hover {
+  background: rgba(89, 224, 255, 0.24);
+  border-color: rgba(89, 224, 255, 0.8);
+}
+
+.fps-pill.uncapped {
+  background: rgba(255, 186, 72, 0.14);
+  color: #ffcf7a;
+  border-color: rgba(255, 186, 72, 0.45);
+}
+
 .btn-row {
   display: flex;
   gap: 6px;

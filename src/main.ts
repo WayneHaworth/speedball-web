@@ -133,6 +133,10 @@ async function bootstrap(): Promise<void> {
       const rig = playerViews.find((v) => v.id === activeP.id);
       rig?.playPreview(anim);
     },
+    onFpsCapToggle: () => {
+      fpsCap = fpsCap > 0 ? 0 : 60;
+      nextFrameAt = 0;
+    },
     onLightingChange: (key, val) => {
       if (key === 'ambient') arena.setAmbientEnergy(val);
       else if (key === 'key') arena.setKeyEnergy(val);
@@ -344,6 +348,14 @@ async function bootstrap(): Promise<void> {
 
   // Main 60Hz fixed-step sim + render loop
   let lastTime = performance.now();
+  // Frame cap: render at most FPS_CAP times a second (default 60; ?fps=0 uncaps, ?fps=120 etc. to change).
+  // Uses a running schedule rather than "skip if < 16.7ms" so 144 Hz screens still land close to 60, not 48.
+  const fpsParam = new URLSearchParams(window.location.search).get('fps');
+  let fpsCap = fpsParam !== null && !Number.isNaN(Number(fpsParam)) ? Number(fpsParam) : 60;
+  let nextFrameAt = 0;
+  // FPS readout: count rendered frames over half-second windows
+  let fpsWindowStart = performance.now();
+  let fpsFrames = 0;
   let accumulator = 0;
   const FIXED_DT = 1 / 60;
   let hitStopTimer = 0;
@@ -459,6 +471,19 @@ async function bootstrap(): Promise<void> {
 
   function animate(now: number): void {
     requestAnimationFrame(animate);
+    const frameInterval = fpsCap > 0 ? 1000 / fpsCap : 0;
+    if (frameInterval > 0) {
+      if (now < nextFrameAt - 1) return;
+      // Advance the schedule; if we fell far behind (tab was hidden), resync instead of bursting
+      nextFrameAt = Math.max(nextFrameAt + frameInterval, now - frameInterval);
+    }
+    fpsFrames++;
+    if (now - fpsWindowStart >= 500) {
+      const elapsed = now - fpsWindowStart;
+      hud.setFps((fpsFrames * 1000) / elapsed, elapsed / fpsFrames, fpsCap);
+      fpsWindowStart = now;
+      fpsFrames = 0;
+    }
     const rawDt = Math.min(0.05, (now - lastTime) / 1000);
     lastTime = now;
 

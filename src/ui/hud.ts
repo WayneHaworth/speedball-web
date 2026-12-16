@@ -10,6 +10,7 @@ export interface HudCallbacks {
   onGoalStyleSelected: (style: GoalStyle) => void;
   onDropBall: () => void;
   onPreviewAnim: (anim: AnimKey) => void;
+  onFpsCapToggle: () => void;
   onLightingChange: (
     key:
       | 'ambient' | 'key' | 'flood' | 'ballSpot' | 'ballCone' | 'pom' | 'tileGap' | 'bevel' | 'ao' | 'rough'
@@ -43,6 +44,7 @@ export class GameHUD {
   private freeRoamTools!: HTMLElement;
   private rightPanel!: HTMLElement;
   private backendPill!: HTMLElement;
+  private fpsPill!: HTMLElement;
   private roomInput!: HTMLInputElement;
   private roomStatusEl!: HTMLElement;
   private btnJoinRoom!: HTMLButtonElement;
@@ -89,7 +91,10 @@ export class GameHUD {
       <div class="hud-panel left-panel hud-hideable">
         <div class="section-title">
           <span>MODE</span>
-          <span class="backend-pill" id="backend-pill">WebGPU</span>
+          <span class="pill-row">
+            <span class="backend-pill fps-pill" id="fps-pill" title="Frame cap: 60">-- fps</span>
+            <span class="backend-pill" id="backend-pill">WebGPU</span>
+          </span>
         </div>
         <div class="btn-row">
           <button class="hud-btn active" id="btn-free-roam">Free Roam</button>
@@ -298,6 +303,8 @@ export class GameHUD {
     this.freeRoamTools = this.root.querySelector('#free-roam-tools')!;
     this.rightPanel = this.root.querySelector('#right-panel')!;
     this.backendPill = this.root.querySelector('#backend-pill')!;
+    this.fpsPill = this.root.querySelector('#fps-pill')!;
+    this.fpsPill.addEventListener('click', () => cb.onFpsCapToggle());
     this.roomInput = this.root.querySelector('#room-input')!;
     this.roomStatusEl = this.root.querySelector('#room-status')!;
     this.btnJoinRoom = this.root.querySelector('#btn-join-room')!;
@@ -468,6 +475,13 @@ export class GameHUD {
     } else {
       this.loadingSubEl.textContent = msg;
     }
+  }
+
+  /** Live frame readout. cap = 0 means uncapped. */
+  setFps(fps: number, ms: number, cap: number): void {
+    this.fpsPill.textContent = `${Math.round(fps)} fps · ${ms.toFixed(1)}ms${cap > 0 ? ` · ${cap} cap` : ''}`;
+    this.fpsPill.classList.toggle('uncapped', cap === 0);
+    this.fpsPill.title = cap > 0 ? `Frame cap: ${cap}` : 'Frame cap: off';
   }
 
   setBackendName(name: string): void {
