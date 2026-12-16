@@ -731,14 +731,18 @@ export class PlayerRigView {
     isLocalHuman: boolean,
     hasBall: boolean,
     allPlayers: PlayerState[] = [],
+    selRingColorOverride?: number,
   ): void {
     this.root.position.set(state.x, 0, state.z);
     this.root.rotation.y = state.yaw;
 
-    // Team rings: thick ring for the local selected player, thin for everyone else
+    // Team rings: thick ring for local selected player(s), thin for everyone else
     // (remote humans get a stronger thin ring than AI players)
     this.selRingMesh.visible = isLocalHuman;
     this.ringMesh.visible = !isLocalHuman;
+    this.selRingMat.color.setHex(
+      selRingColorOverride ?? (this.team === 0 ? 0x3b9eff : 0xff4a4a),
+    );
     this.ringMat.opacity = state.controlledBy !== null ? 0.9 : 0.75;
 
     // Hit flash feedback

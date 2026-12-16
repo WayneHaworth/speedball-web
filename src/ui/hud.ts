@@ -4,8 +4,11 @@ import type { AnimKey } from '../render/characterRig.ts';
 import type { PlayerArchetype, PlayerRole } from '../sim/constants.ts';
 import type { SimSnapshot } from '../sim/types.ts';
 
+export type LocalPlayersMode = 'solo' | 'versus' | 'coop';
+
 export interface HudCallbacks {
   onModeSelected: (isMatch: boolean) => void;
+  onLocalPlayersChange: (mode: LocalPlayersMode) => void;
   onArenaStyleSelected: (openPitch: boolean) => void;
   onGoalStyleSelected: (style: GoalStyle) => void;
   onDropBall: () => void;
@@ -39,6 +42,8 @@ export class GameHUD {
   private bannerEl!: HTMLElement;
   private bannerTimer = 0;
   private activeBadgeEl!: HTMLElement;
+  private controlsBarEl!: HTMLElement;
+  private local2pRow!: HTMLElement;
   private btnFreeRoam!: HTMLButtonElement;
   private btnStartMatch!: HTMLButtonElement;
   private freeRoamTools!: HTMLElement;
@@ -99,6 +104,11 @@ export class GameHUD {
         <div class="btn-row">
           <button class="hud-btn active" id="btn-free-roam">Free Roam</button>
           <button class="hud-btn" id="btn-start-match">Start Match</button>
+        </div>
+        <div class="btn-grid" id="local-2p-row" title="Play 2 players on the same PC (Split Keyboard or Controllers)">
+          <button class="hud-btn active" data-local-p="solo">1P Solo</button>
+          <button class="hud-btn" data-local-p="versus">2P Versus</button>
+          <button class="hud-btn" data-local-p="coop">2P Co-op</button>
         </div>
         <div class="btn-row">
           <button class="hud-btn active" id="btn-open-pitch">Open Pitch</button>
@@ -283,8 +293,8 @@ export class GameHUD {
         FORWARD • HEAVY BRAWLER | Crushing Tackle • Slow Wide Shot
       </div>
 
-      <div class="hud-panel controls-bar hud-hideable">
-        WASD: Move / Aftertouch Curve &nbsp;|&nbsp; SPACE: Shoot / Pass / Dive &nbsp;|&nbsp; E / Shift: Switch &nbsp;|&nbsp; LMB Drag + Wheel: Orbit / Zoom (C Reset) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset
+      <div class="hud-panel controls-bar hud-hideable" id="controls-bar">
+        WASD / Pad: Move &amp; Aftertouch &nbsp;|&nbsp; SPACE / A / RT: Shoot / Pass / Dive &nbsp;|&nbsp; E / Shift / X / LB: Switch &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset
       </div>
 
       <button class="hud-btn toggle-ui-btn" id="btn-toggle-ui">Hide UI [H]</button>
@@ -298,6 +308,8 @@ export class GameHUD {
     this.clockSubEl = this.root.querySelector('#clock-sub')!;
     this.bannerEl = this.root.querySelector('#banner')!;
     this.activeBadgeEl = this.root.querySelector('#active-badge')!;
+    this.controlsBarEl = this.root.querySelector('#controls-bar')!;
+    this.local2pRow = this.root.querySelector('#local-2p-row')!;
     this.btnFreeRoam = this.root.querySelector('#btn-free-roam')!;
     this.btnStartMatch = this.root.querySelector('#btn-start-match')!;
     this.freeRoamTools = this.root.querySelector('#free-roam-tools')!;
@@ -320,6 +332,14 @@ export class GameHUD {
 
     this.btnFreeRoam.addEventListener('click', () => cb.onModeSelected(false));
     this.btnStartMatch.addEventListener('click', () => cb.onModeSelected(true));
+
+    this.local2pRow.querySelectorAll<HTMLButtonElement>('button[data-local-p]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.localP as LocalPlayersMode;
+        this.setLocalPlayersMode(mode);
+        cb.onLocalPlayersChange(mode);
+      });
+    });
 
     const btnOpen = this.root.querySelector<HTMLButtonElement>('#btn-open-pitch')!;
     const btnIndoor = this.root.querySelector<HTMLButtonElement>('#btn-indoor-arena')!;
@@ -488,7 +508,33 @@ export class GameHUD {
     this.backendPill.textContent = name;
   }
 
+  setLocalPlayersMode(mode: LocalPlayersMode, padCount = 0): void {
+    this.local2pRow.querySelectorAll<HTMLButtonElement>('button[data-local-p]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.localP === mode);
+    });
+    if (mode === 'solo') {
+      this.controlsBarEl.innerHTML =
+        'WASD / Pad: Move &amp; Aftertouch &nbsp;|&nbsp; SPACE / A / RT: Shoot / Pass / Dive &nbsp;|&nbsp; E / Shift / X / LB: Switch &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
+    } else if (padCount >= 2) {
+      this.controlsBarEl.innerHTML =
+        '<b>P1 (Blue):</b> Pad 1 or WASD + Space + E &nbsp;|&nbsp; <b>P2 (' +
+        (mode === 'versus' ? 'Red' : 'Gold') +
+        '):</b> Pad 2 or Arrows + Enter + RShift &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
+    } else if (padCount === 1) {
+      this.controlsBarEl.innerHTML =
+        '<b>P1 (Blue):</b> WASD + Space + E/LShift &nbsp;|&nbsp; <b>P2 (' +
+        (mode === 'versus' ? 'Red' : 'Gold') +
+        '):</b> Controller (or Arrows + Enter + RShift) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
+    } else {
+      this.controlsBarEl.innerHTML =
+        '<b>P1 (Blue):</b> WASD + Space + E/LShift &nbsp;|&nbsp; <b>P2 (' +
+        (mode === 'versus' ? 'Red' : 'Gold') +
+        '):</b> Arrows + Enter/RCtrl + RShift (or plug in Pad) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
+    }
+  }
+
   setRoomStatus(st: RoomStatus): void {
+    this.local2pRow.style.display = st.connected && st.role === 'guest' ? 'none' : 'grid';
     if (st.connecting) {
       this.btnJoinRoom.textContent = 'Cancel';
       this.btnJoinRoom.dataset.connected = '1';

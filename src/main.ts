@@ -8,7 +8,7 @@ import { loadCharacterAssets, PlayerRigView } from './render/characterRig.ts';
 import { ROSTER_4V4 } from './sim/constants.ts';
 import { GameSim, predictLocalPlayerStep, TUNING } from './sim/gameSim.ts';
 import type { HumanInput, PlayerState, SimSnapshot } from './sim/types.ts';
-import { GameHUD } from './ui/hud.ts';
+import { GameHUD, type LocalPlayersMode } from './ui/hud.ts';
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -39,6 +39,7 @@ async function bootstrap(): Promise<void> {
   const backendName = (renderer.backend as { isWebGPUBackend?: boolean })?.isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 
   let padDeadzone = 0.18;
+  let local2pMode: LocalPlayersMode = 'solo';
   const localSim = new GameSim();
   localSim.addHuman('local', 0);
 
@@ -116,6 +117,24 @@ async function bootstrap(): Promise<void> {
       }
       cameraRig.matchMode = isMatch;
       cameraRig.resetView();
+    },
+    onLocalPlayersChange: (mode) => {
+      local2pMode = mode;
+      if (mode === 'solo') {
+        localSim.removeHuman('local2');
+        hud.showBanner('1P SOLO MODE', '#59e0ff', 1.1);
+      } else if (mode === 'versus') {
+        localSim.setHumanTeam('local', 0);
+        if (!localSim.humans.has('local2')) localSim.addHuman('local2', 1);
+        else localSim.setHumanTeam('local2', 1);
+        hud.showBanner('2P VERSUS — BLUE vs RED!', '#ffd15c', 1.6);
+      } else {
+        localSim.setHumanTeam('local', 0);
+        if (!localSim.humans.has('local2')) localSim.addHuman('local2', 0);
+        else localSim.setHumanTeam('local2', 0);
+        hud.showBanner('2P CO-OP — TEAM BLUE!', '#5ceaff', 1.6);
+      }
+      hud.setLocalPlayersMode(local2pMode, lastDetectedPadCount);
     },
     onArenaStyleSelected: (openPitch) => {
       arena.setOpenPitch(openPitch);
@@ -286,10 +305,12 @@ async function bootstrap(): Promise<void> {
     roomClient.connect(urlRoom);
   }
 
-  // Keyboard & Hybrid Mouse Aim input tracking
+  // Keyboard & Hybrid Mouse Aim input tracking (P1 + optional local P2!)
   const keys = new Set<string>();
   let primaryJustPressed = false;
   let switchJustPressed = false;
+  let p2PrimaryJustPressed = false;
+  let p2SwitchJustPressed = false;
   let useMouseAim = false;
   let mouseNdcX = 0;
   let mouseNdcY = 0;
@@ -306,9 +327,21 @@ async function bootstrap(): Promise<void> {
         primaryJustPressed = true;
         primaryPressSeq++;
       }
-      if (e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      if (
+        e.code === 'KeyE' ||
+        e.code === 'ShiftLeft' ||
+        (local2pMode === 'solo' && e.code === 'ShiftRight')
+      ) {
         switchJustPressed = true;
         switchPressSeq++;
+      }
+      if (local2pMode !== 'solo') {
+        if (e.code === 'Enter' || e.code === 'Numpad0' || e.code === 'ControlRight') {
+          p2PrimaryJustPressed = true;
+        }
+        if (e.code === 'ShiftRight' || e.code === 'Slash' || e.code === 'Backslash') {
+          p2SwitchJustPressed = true;
+        }
       }
       if (e.code === 'KeyR') {
         if (isGuest()) {
@@ -321,7 +354,13 @@ async function bootstrap(): Promise<void> {
       }
     }
     keys.add(e.code);
-    if (e.code === 'Space') e.preventDefault();
+    if (
+      e.code === 'Space' ||
+      (local2pMode !== 'solo' &&
+        (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight'))
+    ) {
+      e.preventDefault();
+    }
   });
 
   window.addEventListener('keyup', (e) => {
@@ -365,78 +404,118 @@ async function bootstrap(): Promise<void> {
   const ballVelVec = new THREE.Vector3();
   const humanPosVec = new THREE.Vector3();
 
-  // ---- Gamepad (standard mapping: Xbox / PlayStation / most pads in Chrome) ----
-  // Left stick: move (analog).  A/Cross or RT: shoot / pass / tackle (hold to charge).
-  // X/Square, LB or RB: switch player.  (Right stick deliberately unused: one-stick play keeps it fast.)
-  // (padDeadzone is declared near the top of bootstrap so the HUD dial can change it)
-  const prevPadButtons: boolean[] = [];
+  // ---- Multi-Gamepad support (Xbox / PlayStation / standard Chrome pads) ----
+  // Left stick: move & aftertouch. A/Cross or RT: shoot / pass / tackle. X/Square, LB or RB: switch player.
+  // 1P Solo: Pad 1 + Keyboard all drive P1.
+  // 2P Local + 1 Pad: P1 = WASD+Space, P2 = Pad 1 (or Arrows+Enter).
+  // 2P Local + 2 Pads: P1 = Pad 1 (or WASD), P2 = Pad 2 (or Arrows).
+  const prevPadButtonsByIdx = new Map<number, boolean[]>();
+  const activatedNonStandardPads = new Set<number>();
+  let lastDetectedPadCount = 0;
   const readStick = (x: number, y: number): [number, number] => {
     const m = Math.hypot(x, y);
     if (m < padDeadzone) return [0, 0];
     const scaled = Math.min(1, (m - padDeadzone) / (1 - padDeadzone));
     return [(x / m) * scaled, (y / m) * scaled];
   };
-  let lastActivePadIndex = -1;
-  let announcedPadIndex = -1;
   window.addEventListener('gamepadconnected', (e) => {
     console.info('[pad] connected:', e.gamepad.index, e.gamepad.id, e.gamepad.mapping || '(non-standard mapping)');
   });
-  function pollGamepad(): { lx: number; ly: number; primary: boolean } | null {
+  function getActiveGamepads(): Gamepad[] {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    // Other HID devices (racing wheels, pedals, flight sticks) also appear as gamepads, often in slot 0,
-    // and their resting axes can read as a full stick push. Prefer a pad with the browser's "standard"
-    // controller layout; otherwise use whichever device last had a button pressed.
-    let gp: Gamepad | null = null;
+    const standard: Gamepad[] = [];
+    const fallback: Gamepad[] = [];
     for (const p of pads) {
       if (!p || !p.connected) continue;
-      if (p.buttons.some((b) => b.pressed)) lastActivePadIndex = p.index;
-      if (!gp && p.mapping === 'standard') gp = p;
+      if (p.mapping === 'standard') {
+        standard.push(p);
+      } else {
+        if (p.buttons.some((b) => b.pressed)) activatedNonStandardPads.add(p.index);
+        if (activatedNonStandardPads.has(p.index)) fallback.push(p);
+      }
     }
-    if (!gp && lastActivePadIndex >= 0) {
-      const p = pads[lastActivePadIndex];
-      if (p && p.connected) gp = p;
+    const active = [...standard, ...fallback];
+    if (active.length !== lastDetectedPadCount) {
+      if (active.length > lastDetectedPadCount) {
+        hud.showBanner(
+          active.length >= 2 ? `${active.length} CONTROLLERS READY!` : 'CONTROLLER READY',
+          '#59e0ff',
+          1.3,
+        );
+      }
+      lastDetectedPadCount = active.length;
+      hud.setLocalPlayersMode(local2pMode, lastDetectedPadCount);
     }
+    return active;
+  }
+  function pollPadState(gp: Gamepad | undefined): {
+    lx: number;
+    ly: number;
+    primaryHeld: boolean;
+    primaryPressed: boolean;
+    switchPressed: boolean;
+  } | null {
     if (!gp) return null;
-    if (gp.index !== announcedPadIndex) {
-      announcedPadIndex = gp.index;
-      hud.showBanner('CONTROLLER READY', '#59e0ff', 1.2);
-      console.info('[pad] using', gp.index, gp.id, gp.mapping || '(non-standard mapping)');
+    let prev = prevPadButtonsByIdx.get(gp.index);
+    if (!prev) {
+      prev = [];
+      prevPadButtonsByIdx.set(gp.index, prev);
     }
-    const pressed = (i: number) => !!gp!.buttons[i]?.pressed;
+    const pressed = (i: number) => !!gp.buttons[i]?.pressed;
     const edge = (i: number) => {
       const now = pressed(i);
-      const was = prevPadButtons[i] ?? false;
-      prevPadButtons[i] = now;
+      const was = prev![i] ?? false;
+      prev![i] = now;
       return now && !was;
     };
-    const shootA = edge(0);
-    const shootRT = edge(7);
-    if (shootA || shootRT) {
+    const primaryPressed = edge(0) || edge(7);
+    const switchPressed = edge(2) || edge(4) || edge(5);
+    const [lx, ly] = readStick(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
+    return {
+      lx,
+      ly,
+      primaryHeld: pressed(0) || pressed(7),
+      primaryPressed,
+      switchPressed,
+    };
+  }
+
+  function buildLocalInputs(): { p1: HumanInput; p2?: HumanInput } {
+    const pads = getActiveGamepads();
+    const is2P = local2pMode !== 'solo' && !isGuest();
+
+    // Auto-assign controllers cleanly:
+    // - 1P Solo: Pad 0 -> P1
+    // - 2P Local with 1 Pad: P1 uses WASD keyboard, P2 gets Pad 0 (+ Arrows fallback)
+    // - 2P Local with 2+ Pads: Pad 0 -> P1, Pad 1 -> P2
+    const p1Pad = !is2P || pads.length >= 2 ? pollPadState(pads[0]) : null;
+    const p2Pad = is2P ? pollPadState(pads.length >= 2 ? pads[1] : pads[0]) : null;
+
+    if (p1Pad?.primaryPressed) {
       primaryJustPressed = true;
       primaryPressSeq++;
     }
-    const swX = edge(2);
-    const swLB = edge(4);
-    const swRB = edge(5);
-    if (swX || swLB || swRB) {
+    if (p1Pad?.switchPressed) {
       switchJustPressed = true;
       switchPressSeq++;
     }
-    const [lx, ly] = readStick(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
-    return { lx, ly, primary: pressed(0) || pressed(7) };
-  }
+    if (p2Pad?.primaryPressed) p2PrimaryJustPressed = true;
+    if (p2Pad?.switchPressed) p2SwitchJustPressed = true;
 
-  function buildCurrentInput(): HumanInput {
-    const pad = pollGamepad();
-    const kx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-    const kz = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
-    // Stick down = +1, same convention as the S key
-    const ix = Math.max(-1, Math.min(1, kx + (pad?.lx ?? 0)));
-    const iz = Math.max(-1, Math.min(1, kz + (pad?.ly ?? 0)));
     const fwd = cameraRig.getForwardXZ();
     const right = cameraRig.getRightXZ();
-    const moveX = right.x * ix + fwd.x * -iz;
-    const moveZ = right.z * ix + fwd.z * -iz;
+
+    // Player 1 input
+    const p1Kx =
+      (keys.has('KeyD') || (!is2P && keys.has('ArrowRight')) ? 1 : 0) -
+      (keys.has('KeyA') || (!is2P && keys.has('ArrowLeft')) ? 1 : 0);
+    const p1Kz =
+      (keys.has('KeyS') || (!is2P && keys.has('ArrowDown')) ? 1 : 0) -
+      (keys.has('KeyW') || (!is2P && keys.has('ArrowUp')) ? 1 : 0);
+    const p1Ix = Math.max(-1, Math.min(1, p1Kx + (p1Pad?.lx ?? 0)));
+    const p1Iz = Math.max(-1, Math.min(1, p1Kz + (p1Pad?.ly ?? 0)));
+    const p1MoveX = right.x * p1Ix + fwd.x * -p1Iz;
+    const p1MoveZ = right.z * p1Ix + fwd.z * -p1Iz;
 
     let aimWorldX = 0;
     let aimWorldZ = 0;
@@ -449,15 +528,15 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    const inp: HumanInput = {
+    const p1: HumanInput = {
       seq: ++clientInputSeq,
       primaryPressSeq,
       switchPressSeq,
-      moveX,
-      moveZ,
-      steerX: ix,
-      steerZ: iz,
-      primaryHeld: keys.has('Space') || !!pad?.primary,
+      moveX: p1MoveX,
+      moveZ: p1MoveZ,
+      steerX: p1Ix,
+      steerZ: p1Iz,
+      primaryHeld: keys.has('Space') || !!p1Pad?.primaryHeld,
       primaryJustPressed,
       switchJustPressed,
       useMouseAim: aimFromTarget,
@@ -466,7 +545,34 @@ async function bootstrap(): Promise<void> {
     };
     primaryJustPressed = false;
     switchJustPressed = false;
-    return inp;
+
+    if (!is2P) return { p1 };
+
+    // Player 2 input (Arrows + Enter/Numpad0/RCtrl + RShift/Slash, OR assigned Gamepad!)
+    const p2Kx = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
+    const p2Kz = (keys.has('ArrowDown') ? 1 : 0) - (keys.has('ArrowUp') ? 1 : 0);
+    const p2Ix = Math.max(-1, Math.min(1, p2Kx + (p2Pad?.lx ?? 0)));
+    const p2Iz = Math.max(-1, Math.min(1, p2Kz + (p2Pad?.ly ?? 0)));
+    const p2MoveX = right.x * p2Ix + fwd.x * -p2Iz;
+    const p2MoveZ = right.z * p2Ix + fwd.z * -p2Iz;
+
+    const p2: HumanInput = {
+      moveX: p2MoveX,
+      moveZ: p2MoveZ,
+      steerX: p2Ix,
+      steerZ: p2Iz,
+      primaryHeld:
+        keys.has('Enter') || keys.has('Numpad0') || keys.has('ControlRight') || !!p2Pad?.primaryHeld,
+      primaryJustPressed: p2PrimaryJustPressed,
+      switchJustPressed: p2SwitchJustPressed,
+      useMouseAim: false,
+      aimWorldX: 0,
+      aimWorldZ: 0,
+    };
+    p2PrimaryJustPressed = false;
+    p2SwitchJustPressed = false;
+
+    return { p1, p2 };
   }
 
   function animate(now: number): void {
@@ -500,7 +606,7 @@ async function bootstrap(): Promise<void> {
       guestSimAccum += rawDt;
       if (guestSimAccum > FIXED_DT * 4) guestSimAccum = FIXED_DT * 4;
       while (guestSimAccum >= FIXED_DT) {
-        const inp = buildCurrentInput();
+        const { p1: inp } = buildLocalInputs();
         roomClient.sendInput(inp);
         pendingInputs.push({ seq: inp.seq ?? 0, input: inp });
         if (pendingInputs.length > 48) pendingInputs.shift();
@@ -530,9 +636,10 @@ async function bootstrap(): Promise<void> {
       accumulator += dt;
       while (accumulator >= FIXED_DT) {
         prevSnap = latestSnap;
-        const inp = buildCurrentInput();
+        const { p1, p2 } = buildLocalInputs();
         const map = isHost() ? roomClient.consumeRemoteInputs() : new Map<string, HumanInput>();
-        map.set('local', inp);
+        map.set('local', p1);
+        if (p2) map.set('local2', p2);
         latestSnap = localSim.step(FIXED_DT, map);
         if (latestSnap.events.length > 0) {
           frameEvents.push(...latestSnap.events);
@@ -588,6 +695,10 @@ async function bootstrap(): Promise<void> {
     const localClientId = isGuest() ? roomClient.status.clientId : 'local';
     const localPlayer =
       renderSnap.players.find((p) => p.controlledBy === localClientId) ?? renderSnap.players[0];
+    const localP2Player =
+      !isGuest() && local2pMode !== 'solo'
+        ? renderSnap.players.find((p) => p.controlledBy === 'local2') ?? null
+        : null;
 
     const badgeKey = `${localPlayer.role}:${localPlayer.archetype}`;
     if (badgeKey !== lastActiveBadgeKey) {
@@ -599,12 +710,16 @@ async function bootstrap(): Promise<void> {
     for (let i = 0; i < playerViews.length; i++) {
       const ps = renderSnap.players[i];
       if (!ps) continue;
+      const isP1 = ps.id === localPlayer.id;
+      const isP2 = localP2Player !== null && ps.id === localP2Player.id;
+      const ringOverride = isP2 && local2pMode === 'coop' ? 0xffd84d : undefined;
       playerViews[i].update(
         dt,
         ps,
-        ps.id === localPlayer.id,
+        isP1 || isP2,
         renderSnap.ball.carrierId === ps.id,
         renderSnap.players,
+        ringOverride,
       );
     }
 
@@ -615,7 +730,15 @@ async function bootstrap(): Promise<void> {
     cameraRig.matchMode = renderSnap.mode === 'match';
     ballPosVec.set(renderSnap.ball.x, renderSnap.ball.y, renderSnap.ball.z);
     ballVelVec.set(renderSnap.ball.vx, renderSnap.ball.vy, renderSnap.ball.vz);
-    humanPosVec.set(localPlayer.x, 0, localPlayer.z);
+    if (localP2Player) {
+      humanPosVec.set(
+        (localPlayer.x + localP2Player.x) * 0.5,
+        0,
+        (localPlayer.z + localP2Player.z) * 0.5,
+      );
+    } else {
+      humanPosVec.set(localPlayer.x, 0, localPlayer.z);
+    }
     cameraRig.update(rawDt, ballPosVec, ballVelVec, humanPosVec);
 
     // Update HUD
