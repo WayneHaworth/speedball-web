@@ -114,8 +114,8 @@ export class ArenaScene {
 
   // Live lighting, smoke & floor POM/material tuning parameters
   floodTrackBall = true;
-  smokeDensity = 0.05;
-  smokeSpeed = 0.0;
+  smokeDensity = 0.15;
+  smokeSpeed = 0.2;
   smokeHeight = 0.20;
   private deck: DeckFloor;
   private pomDepthUniform = uniform(0.06);
@@ -204,7 +204,7 @@ export class ArenaScene {
     this.group.add(this.openPitchGroup);
     this.buildWallsAndGoals();
     this.buildOpenPitchGoalsAndCurbs();
-    this.setOpenPitch(false);
+    this.setOpenPitch(true);
 
     // 4. 4 Treaded Bounce Domes + Holographic Pixel Score Counters
     this.buildBounceDomes();

@@ -96,10 +96,10 @@ export class GameHUD {
           <button class="hud-btn" id="btn-start-match">Start Match</button>
         </div>
         <div class="btn-row">
-          <button class="hud-btn" id="btn-open-pitch">Open Pitch</button>
-          <button class="hud-btn active" id="btn-indoor-arena">Indoor Walls</button>
+          <button class="hud-btn active" id="btn-open-pitch">Open Pitch</button>
+          <button class="hud-btn" id="btn-indoor-arena">Indoor Walls</button>
         </div>
-        <div class="btn-grid" id="goal-style-row" style="display:none;">
+        <div class="btn-grid" id="goal-style-row">
           <button class="hud-btn" data-goal="hex">Hex Gate</button>
           <button class="hud-btn" data-goal="cage">Steel Cage</button>
           <button class="hud-btn active" data-goal="gate">Blast Gate</button>
@@ -119,12 +119,12 @@ export class GameHUD {
 
           <div class="section-title">GROUND SMOG</div>
           <div class="slider-row">
-            <div class="slider-head"><span>Density</span><span id="val-smoke-density">0.05</span></div>
-            <input type="range" id="sl-smoke-density" min="0" max="1.4" step="0.05" value="0.05" />
+            <div class="slider-head"><span>Density</span><span id="val-smoke-density">0.15</span></div>
+            <input type="range" id="sl-smoke-density" min="0" max="1.4" step="0.05" value="0.15" />
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span>Drift Speed</span><span id="val-smoke-speed">0.00x</span></div>
-            <input type="range" id="sl-smoke-speed" min="0" max="3" step="0.1" value="0.0" />
+            <div class="slider-head"><span>Drift Speed</span><span id="val-smoke-speed">0.20x</span></div>
+            <input type="range" id="sl-smoke-speed" min="0" max="3" step="0.1" value="0.2" />
           </div>
           <div class="slider-row">
             <div class="slider-head"><span>Smog Height</span><span id="val-smoke-height">0.20m</span></div>
@@ -239,20 +239,20 @@ export class GameHUD {
 
         <div class="section-title" style="margin-top:4px;">DECK DETAIL</div>
         <div class="slider-row">
-          <div class="slider-head"><span>Panel Variety</span><span id="val-variety">0.70</span></div>
-          <input type="range" id="sl-variety" min="0" max="1" step="0.05" value="0.70" />
+          <div class="slider-head"><span>Panel Variety</span><span id="val-variety">0.65</span></div>
+          <input type="range" id="sl-variety" min="0" max="1" step="0.05" value="0.65" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Panel Tint Variation</span><span id="val-tint-var">0.50</span></div>
-          <input type="range" id="sl-tint-var" min="0" max="1" step="0.05" value="0.50" />
+          <div class="slider-head"><span>Panel Tint Variation</span><span id="val-tint-var">0.60</span></div>
+          <input type="range" id="sl-tint-var" min="0" max="1" step="0.05" value="0.60" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Grime</span><span id="val-grime">0.25</span></div>
-          <input type="range" id="sl-grime" min="0" max="1" step="0.05" value="0.25" />
+          <div class="slider-head"><span>Grime</span><span id="val-grime">0.40</span></div>
+          <input type="range" id="sl-grime" min="0" max="1" step="0.05" value="0.40" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Grime Opacity</span><span id="val-grime-opacity">1.00</span></div>
-          <input type="range" id="sl-grime-opacity" min="0" max="1.6" step="0.05" value="1.00" />
+          <div class="slider-head"><span>Grime Opacity</span><span id="val-grime-opacity">0.80</span></div>
+          <input type="range" id="sl-grime-opacity" min="0" max="1.6" step="0.05" value="0.80" />
         </div>
         <div class="slider-row">
           <div class="slider-head"><span>Grime Patch Size</span><span id="val-grime-scale">9.5m</span></div>
@@ -263,8 +263,8 @@ export class GameHUD {
           <input type="range" id="sl-decals" min="0" max="80" step="1" value="12" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Scuff Opacity</span><span id="val-decal-opacity">0.50</span></div>
-          <input type="range" id="sl-decal-opacity" min="0" max="1" step="0.05" value="0.50" />
+          <div class="slider-head"><span>Scuff Opacity</span><span id="val-decal-opacity">0.30</span></div>
+          <input type="range" id="sl-decal-opacity" min="0" max="1" step="0.05" value="0.30" />
         </div>
         <div class="slider-row">
           <div class="slider-head"><span>Bolt Heads</span><span id="val-bolts">0.50x</span></div>

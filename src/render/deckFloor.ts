@@ -69,22 +69,22 @@ interface DecalSpot {
 
 export class DeckFloor {
   readonly group = new THREE.Group();
-  readonly tintVar = uniform(0.5);
-  readonly grime = uniform(0.25);
+  readonly tintVar = uniform(0.6);
+  readonly grime = uniform(0.4);
   readonly grimeScale = uniform(1 / 9.5);
   /** How dark the grime gets where it lies (Grime controls how much area it covers). */
-  readonly grimeOpacity = uniform(1.0);
+  readonly grimeOpacity = uniform(0.8);
 
   private tex: DeckTextures;
   private panelVecs: THREE.Vector4[] = [];
   private panelRand: number[][] = [];
-  private variety = 0.7;
+  private variety = 0.65;
   private bolts: THREE.InstancedMesh;
   private boltScale = 0.5;
   private decalMeshes: THREE.InstancedMesh[] = [];
   private decalSpots: DecalSpot[] = [];
   private decalCount = 12;
-  private decalOpacity = 0.5;
+  private decalOpacity = 0.3;
 
   constructor(u: DeckUniforms) {
     this.tex = createDeckTextures(1.4);
