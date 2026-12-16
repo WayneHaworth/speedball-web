@@ -40,6 +40,41 @@ function moveToward(cur: number, target: number, maxDelta: number): number {
   return cur + Math.sign(target - cur) * maxDelta;
 }
 
+/** Speed multiplier while charging a throw (slow enough to line up a shot, fast enough to keep flowing). */
+export const CHARGE_MOVE_SCALE = 0.5;
+/** How fast (rad/s) the throw aim swings toward the movement direction while charging on keyboard. */
+export const CHARGE_AIM_TURN_RATE = 14.0;
+
+/**
+ * Shared aim update while a human is charging a throw (used by both the authoritative sim and
+ * client-side prediction so they never disagree). Movement stays normal camera-relative; the aim
+ * follows the cursor (mouse aim) or swings quickly toward the held movement direction (keyboard).
+ * With no movement input the aim holds where it is.
+ */
+export function updateChargeAim(p: PlayerState, dt: number, inp: HumanInput, mx: number, mz: number): void {
+  if (inp.useMouseAim) {
+    const tx = inp.aimWorldX - p.x;
+    const tz = inp.aimWorldZ - p.z;
+    const tl = Math.hypot(tx, tz);
+    if (tl > 0.25) {
+      p.aimX = tx / tl;
+      p.aimZ = tz / tl;
+    }
+    return;
+  }
+  const ml = Math.hypot(mx, mz);
+  if (ml < 0.25) return;
+  const cur = Math.atan2(p.aimZ, p.aimX);
+  const tgt = Math.atan2(mz / ml, mx / ml);
+  let diff = tgt - cur;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  const maxStep = CHARGE_AIM_TURN_RATE * dt;
+  const ang = cur + Math.max(-maxStep, Math.min(maxStep, diff));
+  p.aimX = Math.cos(ang);
+  p.aimZ = Math.sin(ang);
+}
+
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (diff < -Math.PI) diff += Math.PI * 2;
@@ -212,8 +247,9 @@ export function predictLocalPlayerStep(
           p.isCharging = true;
           p.chargeRatio = 0;
           if (mlen > 0.25) {
-            p.aimX = mx / mlen;
-            p.aimZ = mz / mlen;
+            const ml = Math.hypot(mx, mz);
+            p.aimX = mx / ml;
+            p.aimZ = mz / ml;
           } else {
             p.aimX = p.facingX;
             p.aimZ = p.facingZ;
@@ -221,31 +257,9 @@ export function predictLocalPlayerStep(
         }
         p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
 
-        if (inp.useMouseAim) {
-          const tx = inp.aimWorldX - p.x;
-          const tz = inp.aimWorldZ - p.z;
-          const tl = Math.hypot(tx, tz);
-          if (tl > 0.25) {
-            p.aimX = tx / tl;
-            p.aimZ = tz / tl;
-          }
-          desiredX = mx;
-          desiredZ = mz;
-        } else {
-          const turnRate = 2.15;
-          if (Math.abs(inp.steerX) > 0.05) {
-            const ang = -inp.steerX * turnRate * dt;
-            const c = Math.cos(ang);
-            const s = Math.sin(ang);
-            const nx = p.aimX * c + p.aimZ * s;
-            const nz = -p.aimX * s + p.aimZ * c;
-            const nl = Math.hypot(nx, nz) || 1;
-            p.aimX = nx / nl;
-            p.aimZ = nz / nl;
-          }
-          desiredX = p.aimX * (-inp.steerZ * 0.45);
-          desiredZ = p.aimZ * (-inp.steerZ * 0.45);
-        }
+        updateChargeAim(p, dt, inp, mx, mz);
+        desiredX = mx;
+        desiredZ = mz;
       } else if (p.isCharging) {
         p.isCharging = false;
         p.chargeRatio = 0;
@@ -278,7 +292,7 @@ export function predictLocalPlayerStep(
     }
 
     let maxSpd = hasBall ? stats.carrySpeed : stats.moveSpeed;
-    if (p.isCharging) maxSpd *= 0.68;
+    if (p.isCharging) maxSpd *= CHARGE_MOVE_SCALE;
     p.vx = moveToward(p.vx, desiredX * maxSpd, stats.accel * dt);
     p.vz = moveToward(p.vz, desiredZ * maxSpd, stats.accel * dt);
   }
@@ -916,7 +930,7 @@ export class GameSim {
       }
 
       let maxSpd = hasBall ? stats.carrySpeed : stats.moveSpeed;
-      if (p.isCharging) maxSpd *= 0.68;
+      if (p.isCharging) maxSpd *= CHARGE_MOVE_SCALE;
       p.vx = moveToward(p.vx, desiredX * maxSpd, stats.accel * dt);
       p.vz = moveToward(p.vz, desiredZ * maxSpd, stats.accel * dt);
     }
@@ -1075,8 +1089,9 @@ export class GameSim {
           p.isCharging = true;
           p.chargeRatio = 0;
           if (mlen > 0.25) {
-            p.aimX = mx / mlen;
-            p.aimZ = mz / mlen;
+            const ml = Math.hypot(mx, mz);
+            p.aimX = mx / ml;
+            p.aimZ = mz / ml;
           } else {
             p.aimX = p.facingX;
             p.aimZ = p.facingZ;
@@ -1084,30 +1099,9 @@ export class GameSim {
         }
         p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
 
-        if (inp.useMouseAim) {
-          const tx = inp.aimWorldX - p.x;
-          const tz = inp.aimWorldZ - p.z;
-          const tl = Math.hypot(tx, tz);
-          if (tl > 0.25) {
-            p.aimX = tx / tl;
-            p.aimZ = tz / tl;
-          }
-          return { x: mx, z: mz };
-        } else {
-          // Pure Keyboard Fine-Turn Aiming
-          const turnRate = 2.15;
-          if (Math.abs(inp.steerX) > 0.05) {
-            const ang = -inp.steerX * turnRate * dt;
-            const c = Math.cos(ang);
-            const s = Math.sin(ang);
-            const nx = p.aimX * c + p.aimZ * s;
-            const nz = -p.aimX * s + p.aimZ * c;
-            const nl = Math.hypot(nx, nz) || 1;
-            p.aimX = nx / nl;
-            p.aimZ = nz / nl;
-          }
-          return { x: p.aimX * (-inp.steerZ * 0.45), z: p.aimZ * (-inp.steerZ * 0.45) };
-        }
+        // Same controls as normal running, just slowed (CHARGE_MOVE_SCALE); aim follows movement or cursor
+        updateChargeAim(p, dt, inp, mx, mz);
+        return { x: mx, z: mz };
       } else if (p.isCharging) {
         this.releaseThrow(p, p.aimX, p.aimZ);
       }
