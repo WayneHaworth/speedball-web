@@ -58,6 +58,10 @@ export const TUNING = {
   chipCeiling: 4.5,
   aftertouchWindow: 1.0,
   curveStrength: 0.7,
+  /** Speed multiplier on timed volleys (Perfect / Air volleys get an extra +8% kick on top!) */
+  volleySpeedBoost: 1.22,
+  /** When true, pressing Shoot near an incoming loose ball auto-buffers a volley even without holding LT */
+  volleySmartAuto: true,
 };
 
 /**
@@ -285,29 +289,73 @@ export function predictLocalPlayerStep(
         desiredX = mx;
         desiredZ = mz;
       }
+      p.volleyStance = false;
+      p.volleyBufferTimer = 0;
+      p.volleyHoldTime = 0;
     } else {
-      p.isCharging = false;
-      p.chargeRatio = 0;
-      if (inp.primaryJustPressed && p.tackleCooldown <= 0) {
-        const dx = mlen > 0.2 ? mx / mlen : p.facingX;
-        const dz = mlen > 0.2 ? mz / mlen : p.facingZ;
-        const dlen = Math.hypot(dx, dz);
-        p.tackleDirX = dlen > 0.1 ? dx / dlen : p.facingX;
-        p.tackleDirZ = dlen > 0.1 ? dz / dlen : p.facingZ;
-        p.facingX = p.tackleDirX;
-        p.facingZ = p.tackleDirZ;
-        p.yaw = Math.atan2(-p.facingX, -p.facingZ);
-        p.tackleTimer = stats.diveDuration;
-        p.tackleCooldown = TACKLE_COOLDOWN;
-        p.tackleHitDone = false;
-        p.tackleWhiffed = false;
+      const wantsVolley = Boolean(inp.volleyModHeld);
+      if (wantsVolley) {
+        p.volleyStance = true;
+        if (inp.primaryJustPressed) {
+          p.volleyBufferTimer = 0.40;
+          p.volleyHoldTime = 0;
+          p.chargeRatio = 0;
+          if (mlen > 0.25) {
+            p.aimX = mx / mlen;
+            p.aimZ = mz / mlen;
+          } else {
+            p.aimX = p.facingX;
+            p.aimZ = p.facingZ;
+          }
+        }
+        if (inp.primaryHeld) {
+          p.isCharging = true;
+          p.volleyBufferTimer = Math.max(p.volleyBufferTimer, 0.32);
+          p.volleyHoldTime += dt;
+          p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
+          updateChargeAim(p, dt, inp, mx, mz);
+        } else {
+          p.isCharging = false;
+          if (p.volleyBufferTimer > 0) {
+            p.volleyBufferTimer = Math.max(0, p.volleyBufferTimer - dt);
+            p.volleyHoldTime += dt;
+            if (mlen > 0.25) updateChargeAim(p, dt, inp, mx, mz);
+            if (p.volleyBufferTimer <= 0) {
+              p.chargeRatio = 0;
+              p.volleyHoldTime = 0;
+            }
+          } else {
+            p.chargeRatio = 0;
+            p.volleyHoldTime = 0;
+          }
+        }
+      } else {
+        p.volleyStance = false;
+        p.volleyBufferTimer = 0;
+        p.volleyHoldTime = 0;
+        p.isCharging = false;
+        p.chargeRatio = 0;
+        if (inp.primaryJustPressed && p.tackleCooldown <= 0) {
+          const dx = mlen > 0.2 ? mx / mlen : p.facingX;
+          const dz = mlen > 0.2 ? mz / mlen : p.facingZ;
+          const dlen = Math.hypot(dx, dz);
+          p.tackleDirX = dlen > 0.1 ? dx / dlen : p.facingX;
+          p.tackleDirZ = dlen > 0.1 ? dz / dlen : p.facingZ;
+          p.facingX = p.tackleDirX;
+          p.facingZ = p.tackleDirZ;
+          p.yaw = Math.atan2(-p.facingX, -p.facingZ);
+          p.tackleTimer = stats.diveDuration;
+          p.tackleCooldown = TACKLE_COOLDOWN;
+          p.tackleHitDone = false;
+          p.tackleWhiffed = false;
+        }
       }
       desiredX = mx;
       desiredZ = mz;
     }
 
     let maxSpd = hasBall ? stats.carrySpeed : stats.moveSpeed;
-    if (p.isCharging) maxSpd *= TUNING.chargeMoveScale;
+    if (p.isCharging) maxSpd *= hasBall ? TUNING.chargeMoveScale : Math.min(0.85, TUNING.chargeMoveScale + 0.22);
     p.vx = moveToward(p.vx, desiredX * maxSpd, stats.accel * dt);
     p.vz = moveToward(p.vz, desiredZ * maxSpd, stats.accel * dt);
   }
@@ -424,6 +472,9 @@ export class GameSim {
       chargeRatio: 0,
       aimX: 0,
       aimZ: fz,
+      volleyStance: false,
+      volleyBufferTimer: 0,
+      volleyHoldTime: 0,
       throwAnimTimer: 0,
       tackleTimer: 0,
       tackleRecoverTimer: 0,
@@ -704,6 +755,9 @@ export class GameSim {
     p.vz = 0;
     p.isCharging = false;
     p.chargeRatio = 0;
+    p.volleyStance = false;
+    p.volleyBufferTimer = 0;
+    p.volleyHoldTime = 0;
     p.tackleTimer = 0;
     p.tackleRecoverTimer = 0;
     p.tackleWhiffed = false;
@@ -877,6 +931,7 @@ export class GameSim {
       this.ball.carrierId === cur.id ||
       cur.tackleTimer > 0 ||
       cur.isCharging ||
+      cur.volleyStance ||
       h.autoSwitchCooldown > 0 ||
       (this.ball.aftertouchTimer > 0 && this.aftertouchClientId === h.clientId)
     ) {
@@ -947,7 +1002,9 @@ export class GameSim {
       }
 
       let maxSpd = hasBall ? stats.carrySpeed : stats.moveSpeed;
-      if (p.isCharging) maxSpd *= TUNING.chargeMoveScale;
+      if (p.isCharging) {
+        maxSpd *= hasBall ? TUNING.chargeMoveScale : Math.min(0.85, TUNING.chargeMoveScale + 0.22);
+      }
       p.vx = moveToward(p.vx, desiredX * maxSpd, stats.accel * dt);
       p.vz = moveToward(p.vz, desiredZ * maxSpd, stats.accel * dt);
     }
@@ -975,7 +1032,7 @@ export class GameSim {
 
     // Rotate facing smoothly toward aim or movement
     const hspeed = Math.hypot(p.vx, p.vz);
-    if (p.isCharging && hasBall && Math.hypot(p.aimX, p.aimZ) > 0.01) {
+    if ((p.isCharging || p.volleyBufferTimer > 0) && Math.hypot(p.aimX, p.aimZ) > 0.01) {
       const len = Math.hypot(p.aimX, p.aimZ);
       p.facingX = p.aimX / len;
       p.facingZ = p.aimZ / len;
@@ -1020,13 +1077,22 @@ export class GameSim {
 
     if (canPick) {
       const flatDist = Math.hypot(p.x - this.ball.x, p.z - this.ball.z);
-      const catchR = freeRoamTeammateCatch
-        ? 1.55
-        : p.role === 'keeper'
-          ? 1.48
-          : PICKUP_RADIUS;
-      const maxH = freeRoamTeammateCatch || p.role === 'keeper' ? 2.4 : 1.9;
+      const volleyPrimed =
+        p.controlledBy !== null &&
+        (p.volleyBufferTimer > 0 || (p.volleyStance && Boolean(humanInput?.primaryHeld)));
+      const catchR = volleyPrimed
+        ? 1.62
+        : freeRoamTeammateCatch
+          ? 1.55
+          : p.role === 'keeper'
+            ? 1.48
+            : PICKUP_RADIUS;
+      const maxH = volleyPrimed ? 3.0 : freeRoamTeammateCatch || p.role === 'keeper' ? 2.4 : 1.9;
       if (flatDist < catchR && this.ball.y < maxH) {
+        if (volleyPrimed) {
+          this.executeVolley(p);
+          return;
+        }
         const prevThrowerId = this.lastThrowerId;
         this.ball.carrierId = p.id;
         this.ball.vx = 0;
@@ -1041,6 +1107,9 @@ export class GameSim {
         p.pickupGraceTimer = 0.28;
         p.aiHoldTimer = p.role === 'keeper' ? 0.45 : randRange(0.95, 1.65);
         p.aiShotChargeTimer = 0;
+        p.volleyStance = false;
+        p.volleyBufferTimer = 0;
+        p.volleyHoldTime = 0;
 
         // In Free Roam, immediately switch control to the teammate who caught your pass!
         if (freeRoamTeammateCatch) {
@@ -1085,6 +1154,27 @@ export class GameSim {
     }
   }
 
+  /** True when a loose ball is close or flying into player p's path (eligible for smart volley buffer) */
+  private isBallIncomingForVolley(p: PlayerState): boolean {
+    if (this.ball.carrierId >= 0 || this.ball.pickupLockTimer > 0) return false;
+    if (this.throwerLockTimer > 0 && this.lastThrowerId === p.id) return false;
+    const dx = p.x - this.ball.x;
+    const dz = p.z - this.ball.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 4.5 && this.ball.y < 3.6) return true;
+    const hSpd = Math.hypot(this.ball.vx, this.ball.vz);
+    if (hSpd < 3.0 || dist > 11.5) return false;
+    const bnx = this.ball.vx / hSpd;
+    const bnz = this.ball.vz / hSpd;
+    const along = dx * bnx + dz * bnz;
+    if (along <= 0) return false;
+    const tClosest = along / hSpd;
+    if (tClosest > 0.65) return false;
+    const cx = this.ball.x + this.ball.vx * tClosest - p.x;
+    const cz = this.ball.z + this.ball.vz * tClosest - p.z;
+    return Math.hypot(cx, cz) < 2.6;
+  }
+
   private processHumanInput(
     p: PlayerState,
     dt: number,
@@ -1101,6 +1191,9 @@ export class GameSim {
     }
 
     if (hasBall) {
+      p.volleyStance = false;
+      p.volleyBufferTimer = 0;
+      p.volleyHoldTime = 0;
       if (inp.primaryHeld) {
         if (!p.isCharging) {
           p.isCharging = true;
@@ -1123,16 +1216,199 @@ export class GameSim {
         this.releaseThrow(p, p.aimX, p.aimZ);
       }
     } else {
-      p.isCharging = false;
-      p.chargeRatio = 0;
-      if (inp.primaryJustPressed && p.tackleCooldown <= 0) {
-        const dx = mlen > 0.2 ? mx / mlen : p.facingX;
-        const dz = mlen > 0.2 ? mz / mlen : p.facingZ;
-        this.startTackle(p, dx, dz);
+      // Volley Stance: either Left Trigger / Q gimmick override OR smart auto-detection on incoming loose balls
+      const wantsOverride = Boolean(inp.volleyModHeld);
+      const smartIncoming = TUNING.volleySmartAuto && this.isBallIncomingForVolley(p);
+      const volleyMode = wantsOverride || smartIncoming || p.volleyBufferTimer > 0;
+
+      if (volleyMode) {
+        if (inp.primaryJustPressed) {
+          p.volleyBufferTimer = 0.40;
+          p.volleyHoldTime = 0;
+          p.chargeRatio = 0;
+          if (mlen > 0.25) {
+            p.aimX = mx / mlen;
+            p.aimZ = mz / mlen;
+          } else {
+            p.aimX = p.facingX;
+            p.aimZ = p.facingZ;
+          }
+        }
+
+        if (inp.primaryHeld && (wantsOverride || smartIncoming || p.isCharging || p.volleyBufferTimer > 0)) {
+          p.isCharging = true;
+          p.volleyBufferTimer = Math.max(p.volleyBufferTimer, 0.34);
+          p.volleyHoldTime += dt;
+          p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
+          updateChargeAim(p, dt, inp, mx, mz);
+        } else {
+          p.isCharging = false;
+          if (p.volleyBufferTimer > 0) {
+            p.volleyBufferTimer = Math.max(0, p.volleyBufferTimer - dt);
+            p.volleyHoldTime += dt;
+            if (mlen > 0.25) updateChargeAim(p, dt, inp, mx, mz);
+            if (p.volleyBufferTimer <= 0) {
+              p.chargeRatio = 0;
+              p.volleyHoldTime = 0;
+            }
+          } else {
+            p.chargeRatio = 0;
+            p.volleyHoldTime = 0;
+          }
+        }
+
+        p.volleyStance = wantsOverride || p.isCharging || p.volleyBufferTimer > 0;
+      } else {
+        p.volleyStance = false;
+        p.volleyBufferTimer = 0;
+        p.volleyHoldTime = 0;
+        p.isCharging = false;
+        p.chargeRatio = 0;
+        if (inp.primaryJustPressed && p.tackleCooldown <= 0) {
+          const dx = mlen > 0.2 ? mx / mlen : p.facingX;
+          const dz = mlen > 0.2 ? mz / mlen : p.facingZ;
+          this.startTackle(p, dx, dz);
+        }
       }
     }
 
     return { x: mx, z: mz };
+  }
+
+  /** Instant one-touch pass or powered/perfect/air volley triggered on loose-ball arrival! */
+  private executeVolley(p: PlayerState): void {
+    const stats = ARCHETYPE_STATS[p.archetype];
+    const dirLen = Math.hypot(p.aimX, p.aimZ);
+    let tx = dirLen > 0.1 ? p.aimX / dirLen : p.facingX;
+    let tz = dirLen > 0.1 ? p.aimZ / dirLen : p.facingZ;
+
+    const rawCharge = p.chargeRatio;
+    const isAir = this.ball.y >= 0.72;
+    const isPerfect = p.volleyHoldTime <= 0.18;
+
+    // Reset volley state cleanly
+    p.isCharging = false;
+    p.volleyStance = false;
+    p.volleyBufferTimer = 0;
+    p.volleyHoldTime = 0;
+    p.chargeRatio = 0;
+    p.throwAnimTimer = 0.34;
+    p.facingX = tx;
+    p.facingZ = tz;
+    p.yaw = Math.atan2(-tx, -tz);
+
+    // Quick-tap buffered volley near a teammate -> lightning-fast ONE-TOUCH PASS!
+    let oneTouchMate: PlayerState | null = null;
+    if (rawCharge < QUICK_PASS_CHARGE_THRESHOLD) {
+      oneTouchMate = findQuickPassTarget(this.players, p, tx, tz);
+    }
+
+    if (oneTouchMate) {
+      const dx = oneTouchMate.x - p.x;
+      const dz = oneTouchMate.z - p.z;
+      const d = Math.hypot(dx, dz) || 1;
+      tx = dx / d;
+      tz = dz / d;
+
+      const passSpd = lerp(stats.throwMinSpeed, stats.throwMaxSpeed, 0.28) * 1.15;
+      this.ball.carrierId = -1;
+      this.ball.x = p.x + tx * 0.78;
+      this.ball.y = Math.max(0.85, Math.min(1.6, this.ball.y));
+      this.ball.z = p.z + tz * 0.78;
+      this.ball.vx = tx * passSpd;
+      this.ball.vy = 2.0;
+      this.ball.vz = tz * passSpd;
+      this.ball.lastTouchTeam = p.team;
+      this.ball.pickupLockTimer = 0.04;
+      this.lastThrowerId = p.id;
+      this.throwerLockTimer = 0.28;
+      this.clearAftertouch();
+      this.ball.aftertouchSpin = 0;
+      this.ball.aftertouchLoft = 0;
+
+      // Switch human mid-flight to next receiver so they can chain tiki-taka one-touches!
+      if (p.controlledBy && oneTouchMate.controlledBy === null) {
+        const h = this.humans.get(p.controlledBy);
+        if (h) {
+          h.activePlayerId = oneTouchMate.id;
+          h.autoSwitchCooldown = 0.25;
+          this.syncHumanAssignments();
+        }
+      }
+
+      this.pendingEvents.push({
+        type: 'volley',
+        team: p.team,
+        x: p.x,
+        y: this.ball.y,
+        z: p.z,
+        heavy: false,
+        text: 'ONE-TOUCH!',
+        color: '#4ef6c8',
+      });
+      return;
+    }
+
+    // Power / Perfect / Air Volley Strike!
+    const effCharge = Math.max(rawCharge, isPerfect || isAir ? 0.78 : 0.48);
+    if (stats.shotSpreadDeg > 0.1) {
+      const effDeg = stats.shotSpreadDeg * (isPerfect ? 0.25 : 0.45);
+      const jitter = (randRange(-effDeg, effDeg) * Math.PI) / 180;
+      const c = Math.cos(jitter);
+      const s = Math.sin(jitter);
+      const rx = tx * c - tz * s;
+      const rz = tx * s + tz * c;
+      tx = rx;
+      tz = rz;
+    }
+
+    const boost = isPerfect || isAir ? TUNING.volleySpeedBoost * 1.08 : TUNING.volleySpeedBoost;
+    const spd = lerp(stats.throwMinSpeed, stats.throwMaxSpeed, effCharge) * boost;
+    const loft = isAir ? 1.5 : lerp(2.0, 3.1, effCharge);
+
+    this.ball.carrierId = -1;
+    this.ball.x = p.x + tx * 0.82;
+    this.ball.y = Math.max(0.85, Math.min(2.1, this.ball.y));
+    this.ball.z = p.z + tz * 0.82;
+    this.ball.vx = tx * spd;
+    this.ball.vy = loft;
+    this.ball.vz = tz * spd;
+    this.ball.lastTouchTeam = p.team;
+    this.ball.pickupLockTimer = 0.04;
+    this.lastThrowerId = p.id;
+    this.throwerLockTimer = 0.28;
+
+    // Boosted post-volley aftertouch so you can whip curved thunderbolts into the corner!
+    if (p.controlledBy !== null) {
+      const power = lerp(0.75, 1.15, effCharge);
+      this.aftertouchClientId = p.controlledBy;
+      this.aftertouchMaxTime = lerp(0.68, 1.12, effCharge) * TUNING.aftertouchWindow;
+      this.ball.aftertouchTimer = this.aftertouchMaxTime;
+      this.aftertouchCurveRate = stats.aftertouchCurve * power * 1.28 * TUNING.curveStrength;
+      this.aftertouchPower = power;
+      this.aftertouchChipped = false;
+      this.ball.aftertouchSpin = 0;
+      this.ball.aftertouchLoft = 0;
+    }
+
+    const label =
+      isAir && isPerfect
+        ? 'PERFECT AIR VOLLEY!'
+        : isAir
+          ? 'AIR VOLLEY!'
+          : isPerfect
+            ? 'PERFECT VOLLEY!'
+            : 'POWER VOLLEY!';
+    this.pendingEvents.push({
+      type: 'volley',
+      team: p.team,
+      x: p.x,
+      y: this.ball.y,
+      z: p.z,
+      heavy: isPerfect || isAir || rawCharge >= 0.75,
+      text: label,
+      color: isPerfect || isAir ? '#ffe44d' : '#59f2ff',
+    });
   }
 
   private releaseThrow(p: PlayerState, dirX: number, dirZ: number): void {
@@ -1145,6 +1421,7 @@ export class GameSim {
     // Quick tap pass assist (<35% charge snaps toward open teammate in cone!)
     const charge = p.chargeRatio;
     let usedAutoPass = false;
+    let autoPassMate: PlayerState | null = null;
     if (charge < QUICK_PASS_CHARGE_THRESHOLD) {
       const bestMate = findQuickPassTarget(this.players, p, tx, tz);
       if (bestMate) {
@@ -1154,6 +1431,7 @@ export class GameSim {
         tx = dx / d;
         tz = dz / d;
         usedAutoPass = true;
+        autoPassMate = bestMate;
       }
     }
 
@@ -1200,6 +1478,16 @@ export class GameSim {
       this.clearAftertouch();
       this.ball.aftertouchSpin = 0;
       this.ball.aftertouchLoft = 0;
+      // On a crisp quick pass (<35%, no aftertouch), switch control mid-flight to the target teammate
+      // so even in 1P Solo / Free Roam you can immediately buffer a One-Touch Pass or Volley before it arrives!
+      if (usedAutoPass && autoPassMate && p.controlledBy && autoPassMate.controlledBy === null) {
+        const h = this.humans.get(p.controlledBy);
+        if (h) {
+          h.activePlayerId = autoPassMate.id;
+          h.autoSwitchCooldown = 0.25;
+          this.syncHumanAssignments();
+        }
+      }
     }
 
     p.chargeRatio = 0;

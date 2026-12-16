@@ -886,6 +886,15 @@ export class ArenaScene {
         this.goalFlashTimers[goalIdx] = 1.4;
       } else if (ev.type === 'warp' && ev.x !== undefined && ev.z !== undefined) {
         this.spawnSparks(ev.x, 1.15, ev.z, 22, 0x70e0ff, 10);
+      } else if (ev.type === 'volley' && ev.x !== undefined && ev.z !== undefined) {
+        this.spawnSparks(
+          ev.x,
+          ev.y ?? 1.1,
+          ev.z,
+          ev.heavy ? 32 : 16,
+          ev.heavy ? 0xffe44d : 0x52f6d0,
+          ev.heavy ? 13.5 : 8.5,
+        );
       }
     }
 

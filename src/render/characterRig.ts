@@ -9,6 +9,7 @@ import {
   raycastPitch2D,
 } from '../sim/gameSim.ts';
 import type { PlayerState } from '../sim/types.ts';
+import { PlayerIndicator, type IndicatorStyle } from './playerIndicator.ts';
 import { createContactShadowTexture, createTeamArmorTexture } from './textures.ts';
 
 export type AnimKey = 'idle' | 'run' | 'throw' | 'dive' | 'knockdown' | 'hit';
@@ -526,11 +527,7 @@ export class PlayerRigView {
   private isPreviewing = false;
 
   private bodyMats: THREE.MeshStandardMaterial[] = [];
-  // Team rings: thin ring under every player, thick ring under the selected one
-  private ringMesh: THREE.Mesh;
-  private ringMat: THREE.MeshBasicMaterial;
-  private selRingMesh: THREE.Mesh;
-  private selRingMat: THREE.MeshBasicMaterial;
+  private indicator: PlayerIndicator;
   private chargeBg: THREE.Mesh;
   private chargeFill: THREE.Mesh;
   private aimGroup = new THREE.Group();
@@ -612,25 +609,8 @@ export class PlayerRigView {
     shadowPlane.position.y = 0.012;
     this.root.add(shadowPlane);
 
-    // 2. Team floor rings: every player gets a thin ring in their team colour so teammates read at a glance;
-    //    the selected player swaps to a thick, brighter ring.
-    const teamCol = team === 0 ? 0x3b9eff : 0xff4a4a;
-    const rInner = archetype === 'brawler' ? 0.76 : 0.64;
-    const makeRingMat = (opacity: number) =>
-      new THREE.MeshBasicMaterial({ color: teamCol, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false });
-    const addRing = (r0: number, r1: number, mat: THREE.MeshBasicMaterial, y: number) => {
-      const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 48), mat);
-      m.rotation.x = -Math.PI / 2;
-      m.position.y = y;
-      m.renderOrder = 2;
-      this.root.add(m);
-      return m;
-    };
-    this.ringMat = makeRingMat(0.75);
-    this.ringMesh = addRing(rInner, rInner + 0.07, this.ringMat, 0.022);
-    this.selRingMat = makeRingMat(0.95);
-    this.selRingMesh = addRing(rInner - 0.02, rInner + 0.12, this.selRingMat, 0.024);
-    this.selRingMesh.visible = false;
+    // 2. Team floor ring & switchable high-visibility selected-player indicator (with Volley Stance pulse!)
+    this.indicator = new PlayerIndicator(this.root, team, archetype);
 
     // 3. Overhead world-space shot charge meter
     this.chargeBg = new THREE.Mesh(
@@ -732,18 +712,13 @@ export class PlayerRigView {
     hasBall: boolean,
     allPlayers: PlayerState[] = [],
     selRingColorOverride?: number,
+    indicatorStyle: IndicatorStyle = 'beacon',
   ): void {
     this.root.position.set(state.x, 0, state.z);
     this.root.rotation.y = state.yaw;
 
-    // Team rings: thick ring for local selected player(s), thin for everyone else
-    // (remote humans get a stronger thin ring than AI players)
-    this.selRingMesh.visible = isLocalHuman;
-    this.ringMesh.visible = !isLocalHuman;
-    this.selRingMat.color.setHex(
-      selRingColorOverride ?? (this.team === 0 ? 0x3b9eff : 0xff4a4a),
-    );
-    this.ringMat.opacity = state.controlledBy !== null ? 0.9 : 0.75;
+    // Update thin team ring + high-visibility selected-player indicator & volley stance pulse
+    this.indicator.update(dt, state, isLocalHuman, indicatorStyle, selRingColorOverride);
 
     // Hit flash feedback
     for (const m of this.bodyMats) {
@@ -751,7 +726,7 @@ export class PlayerRigView {
     }
 
     // Overhead charge bar (debug only, see AIM_DEBUG)
-    const showCharge = AIM_DEBUG.show && state.isCharging && hasBall;
+    const showCharge = AIM_DEBUG.show && state.isCharging && (hasBall || state.volleyStance);
     this.chargeBg.visible = showCharge;
     this.chargeFill.visible = showCharge;
     if (showCharge) {

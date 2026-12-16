@@ -5,6 +5,7 @@ import { RoomClient } from './net/roomClient.ts';
 import { ArenaScene } from './render/arenaScene.ts';
 import { CameraRig } from './render/cameraRig.ts';
 import { loadCharacterAssets, PlayerRigView } from './render/characterRig.ts';
+import type { IndicatorStyle } from './render/playerIndicator.ts';
 import { ROSTER_4V4 } from './sim/constants.ts';
 import { GameSim, predictLocalPlayerStep, TUNING } from './sim/gameSim.ts';
 import type { HumanInput, PlayerState, SimSnapshot } from './sim/types.ts';
@@ -40,6 +41,7 @@ async function bootstrap(): Promise<void> {
 
   let padDeadzone = 0.18;
   let local2pMode: LocalPlayersMode = 'solo';
+  let indicatorStyle: IndicatorStyle = 'beacon';
   const localSim = new GameSim();
   localSim.addHuman('local', 0);
 
@@ -142,6 +144,9 @@ async function bootstrap(): Promise<void> {
     onGoalStyleSelected: (style) => {
       arena.setGoalStyle(style);
     },
+    onIndicatorStyleSelected: (style) => {
+      indicatorStyle = style;
+    },
     onDropBall: () => {
       if (isGuest()) roomClient.sendDropBall();
       else localSim.dropBallNearClient('local');
@@ -190,6 +195,7 @@ async function bootstrap(): Promise<void> {
     },
     onTuningChange: (key, val) => {
       if (key === 'deadzone') padDeadzone = val;
+      else if (key === 'volleySmartAuto') TUNING.volleySmartAuto = val > 0.5;
       else TUNING[key] = val;
     },
     onJoinRoom: (code) => roomClient.connect(code),
@@ -454,6 +460,7 @@ async function bootstrap(): Promise<void> {
     primaryHeld: boolean;
     primaryPressed: boolean;
     switchPressed: boolean;
+    volleyModHeld: boolean;
   } | null {
     if (!gp) return null;
     let prev = prevPadButtonsByIdx.get(gp.index);
@@ -470,6 +477,8 @@ async function bootstrap(): Promise<void> {
     };
     const primaryPressed = edge(0) || edge(7);
     const switchPressed = edge(2) || edge(4) || edge(5);
+    const ltBtn = gp.buttons[6];
+    const volleyModHeld = !!ltBtn?.pressed || (ltBtn?.value ?? 0) > 0.22;
     const [lx, ly] = readStick(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
     return {
       lx,
@@ -477,6 +486,7 @@ async function bootstrap(): Promise<void> {
       primaryHeld: pressed(0) || pressed(7),
       primaryPressed,
       switchPressed,
+      volleyModHeld,
     };
   }
 
@@ -539,6 +549,7 @@ async function bootstrap(): Promise<void> {
       primaryHeld: keys.has('Space') || !!p1Pad?.primaryHeld,
       primaryJustPressed,
       switchJustPressed,
+      volleyModHeld: keys.has('KeyQ') || !!p1Pad?.volleyModHeld,
       useMouseAim: aimFromTarget,
       aimWorldX,
       aimWorldZ,
@@ -565,6 +576,7 @@ async function bootstrap(): Promise<void> {
         keys.has('Enter') || keys.has('Numpad0') || keys.has('ControlRight') || !!p2Pad?.primaryHeld,
       primaryJustPressed: p2PrimaryJustPressed,
       switchJustPressed: p2SwitchJustPressed,
+      volleyModHeld: keys.has('Period') || keys.has('NumpadDecimal') || !!p2Pad?.volleyModHeld,
       useMouseAim: false,
       aimWorldX: 0,
       aimWorldZ: 0,
@@ -686,7 +698,10 @@ async function bootstrap(): Promise<void> {
       if (ev.type === 'goal') cameraRig.addShake(0.95);
       else if (ev.type === 'dome') cameraRig.addShake(0.28);
       else if (ev.type === 'warp') cameraRig.addShake(0.35);
-      else if (ev.type === 'tackle') {
+      else if (ev.type === 'volley') {
+        cameraRig.addShake(ev.heavy ? 0.55 : 0.28);
+        hitStopTimer = ev.heavy ? 0.072 : 0.04;
+      } else if (ev.type === 'tackle') {
         cameraRig.addShake(ev.heavy ? (ev.dislodged ? 0.78 : 0.48) : ev.dislodged ? 0.45 : 0.24);
         hitStopTimer = ev.heavy ? 0.065 : 0.045;
       }
@@ -720,6 +735,7 @@ async function bootstrap(): Promise<void> {
         renderSnap.ball.carrierId === ps.id,
         renderSnap.players,
         ringOverride,
+        indicatorStyle,
       );
     }
 

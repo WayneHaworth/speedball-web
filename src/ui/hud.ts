@@ -1,6 +1,7 @@
 import type { RoomStatus } from '../net/roomClient.ts';
 import type { GoalStyle } from '../render/arenaScene.ts';
 import type { AnimKey } from '../render/characterRig.ts';
+import { INDICATOR_STYLES, type IndicatorStyle } from '../render/playerIndicator.ts';
 import type { PlayerArchetype, PlayerRole } from '../sim/constants.ts';
 import type { SimSnapshot } from '../sim/types.ts';
 
@@ -11,6 +12,7 @@ export interface HudCallbacks {
   onLocalPlayersChange: (mode: LocalPlayersMode) => void;
   onArenaStyleSelected: (openPitch: boolean) => void;
   onGoalStyleSelected: (style: GoalStyle) => void;
+  onIndicatorStyleSelected: (style: IndicatorStyle) => void;
   onDropBall: () => void;
   onPreviewAnim: (anim: AnimKey) => void;
   onFpsCapToggle: () => void;
@@ -24,7 +26,9 @@ export interface HudCallbacks {
   onFloodTrackToggle: (enabled: boolean) => void;
   onSmokeChange: (key: 'density' | 'speed' | 'height', val: number) => void;
   onTuningChange: (
-    key: 'chipKick' | 'chipLift' | 'chipCeiling' | 'aftertouchWindow' | 'curveStrength' | 'chargeMoveScale' | 'aimTurnRate' | 'deadzone',
+    key:
+      | 'chipKick' | 'chipLift' | 'chipCeiling' | 'aftertouchWindow' | 'curveStrength'
+      | 'chargeMoveScale' | 'aimTurnRate' | 'deadzone' | 'volleySpeedBoost' | 'volleySmartAuto',
     val: number,
   ) => void;
   onJoinRoom: (code: string) => void;
@@ -119,6 +123,13 @@ export class GameHUD {
           <button class="hud-btn" data-goal="cage">Steel Cage</button>
           <button class="hud-btn active" data-goal="gate">Blast Gate</button>
         </div>
+        <div class="section-title" style="margin-top:2px;">SELECTED INDICATOR</div>
+        <div class="btn-row" id="indicator-style-row" style="flex-wrap:wrap;">
+          ${INDICATOR_STYLES.map(
+            (s) =>
+              `<button class="hud-btn${s.id === 'beacon' ? ' active' : ''}" data-ind="${s.id}" style="flex:1 1 44%;">${s.label}</button>`,
+          ).join('')}
+        </div>
 
         <div id="free-roam-tools" style="display:flex;flex-direction:column;gap:8px;">
           <div class="section-title">PREVIEW ANIMATION</div>
@@ -180,6 +191,11 @@ export class GameHUD {
           <div class="slider-head"><span>Stick Dead Zone</span><span id="val-deadzone">0.18</span></div>
           <input type="range" id="sl-deadzone" min="0.04" max="0.45" step="0.01" value="0.18" />
         </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Volley Power Boost</span><span id="val-volley-boost">1.22x</span></div>
+          <input type="range" id="sl-volley-boost" min="1.0" max="1.6" step="0.02" value="1.22" />
+        </div>
+        <button class="hud-btn active" id="btn-volley-smart" title="Smart auto-buffers volleys on incoming balls AND allows LT/Q override; toggle off for LT/Q-only">Volley: Smart + LT/Q</button>
 
         <div class="section-title" style="margin-top:4px;">PLAY ONLINE (ROOM LINK)</div>
         <div class="btn-row">
@@ -365,6 +381,15 @@ export class GameHUD {
         cb.onGoalStyleSelected(btn.dataset.goal as GoalStyle);
       });
     });
+
+    const indBtns = this.root.querySelectorAll<HTMLButtonElement>('[data-ind]');
+    indBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        indBtns.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        cb.onIndicatorStyleSelected(btn.dataset.ind as IndicatorStyle);
+      });
+    });
     this.root.querySelector('#btn-drop-ball')!.addEventListener('click', () => cb.onDropBall());
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-anim]').forEach((btn) => {
@@ -392,6 +417,16 @@ export class GameHUD {
     bindSlider('#sl-charge-move', '#val-charge-move', (v) => `${v.toFixed(2)}x`, (v) => cb.onTuningChange('chargeMoveScale', v));
     bindSlider('#sl-aim-turn', '#val-aim-turn', (v) => `${Math.round(v)}`, (v) => cb.onTuningChange('aimTurnRate', v));
     bindSlider('#sl-deadzone', '#val-deadzone', (v) => v.toFixed(2), (v) => cb.onTuningChange('deadzone', v));
+    bindSlider('#sl-volley-boost', '#val-volley-boost', (v) => `${v.toFixed(2)}x`, (v) => cb.onTuningChange('volleySpeedBoost', v));
+
+    let volleySmart = true;
+    const btnVolleySmart = this.root.querySelector<HTMLButtonElement>('#btn-volley-smart')!;
+    btnVolleySmart.addEventListener('click', () => {
+      volleySmart = !volleySmart;
+      btnVolleySmart.textContent = volleySmart ? 'Volley: Smart + LT/Q' : 'Volley: LT/Q Override Only';
+      btnVolleySmart.classList.toggle('active', volleySmart);
+      cb.onTuningChange('volleySmartAuto', volleySmart ? 1 : 0);
+    });
 
     bindSlider('#sl-ambient', '#val-ambient', (v) => v.toFixed(2), (v) => cb.onLightingChange('ambient', v));
     bindSlider('#sl-key', '#val-key', (v) => v.toFixed(2), (v) => cb.onLightingChange('key', v));
@@ -514,22 +549,22 @@ export class GameHUD {
     });
     if (mode === 'solo') {
       this.controlsBarEl.innerHTML =
-        'WASD / Pad: Move &amp; Aftertouch &nbsp;|&nbsp; SPACE / A / RT: Shoot / Pass / Dive &nbsp;|&nbsp; E / Shift / X / LB: Switch &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
+        'WASD / Pad: Move &amp; Aftertouch &nbsp;|&nbsp; SPACE / A / RT: Shoot / Pass / Dive &nbsp;|&nbsp; Q / LT: Volley Stance &nbsp;|&nbsp; E / Shift / LB: Switch &nbsp;|&nbsp; H: UI';
     } else if (padCount >= 2) {
       this.controlsBarEl.innerHTML =
-        '<b>P1 (Blue):</b> Pad 1 or WASD + Space + E &nbsp;|&nbsp; <b>P2 (' +
+        '<b>P1 (Blue):</b> Pad 1 (LT Volley) &nbsp;|&nbsp; <b>P2 (' +
         (mode === 'versus' ? 'Red' : 'Gold') +
-        '):</b> Pad 2 or Arrows + Enter + RShift &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
+        '):</b> Pad 2 (LT Volley) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
     } else if (padCount === 1) {
       this.controlsBarEl.innerHTML =
-        '<b>P1 (Blue):</b> WASD + Space + E/LShift &nbsp;|&nbsp; <b>P2 (' +
+        '<b>P1 (Blue):</b> WASD + Space + Q Volley + E &nbsp;|&nbsp; <b>P2 (' +
         (mode === 'versus' ? 'Red' : 'Gold') +
-        '):</b> Controller (or Arrows + Enter + RShift) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
+        '):</b> Controller (LT Volley) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
     } else {
       this.controlsBarEl.innerHTML =
-        '<b>P1 (Blue):</b> WASD + Space + E/LShift &nbsp;|&nbsp; <b>P2 (' +
+        '<b>P1 (Blue):</b> WASD + Space + Q Volley + E &nbsp;|&nbsp; <b>P2 (' +
         (mode === 'versus' ? 'Red' : 'Gold') +
-        '):</b> Arrows + Enter/RCtrl + RShift (or plug in Pad) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
+        '):</b> Arrows + Enter + . Volley + RShift &nbsp;|&nbsp; H: UI';
     }
   }
 

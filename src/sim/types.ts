@@ -19,6 +19,8 @@ export interface HumanInput {
   primaryHeld: boolean;
   primaryJustPressed: boolean;
   switchJustPressed: boolean;
+  /** Left Trigger (LT/L2) or Q / Period: forces Volley / One-Touch stance instead of Dive Tackle */
+  volleyModHeld?: boolean;
   /** Optional world-space cursor aim target on pitch when mouse aiming */
   useMouseAim: boolean;
   aimWorldX: number;
@@ -46,6 +48,12 @@ export interface PlayerState {
   chargeRatio: number;
   aimX: number;
   aimZ: number;
+  /** True while holding LT volley stance or actively buffering/pre-charging a volley */
+  volleyStance: boolean;
+  /** Countdown (s) for a buffered volley/one-touch tap before the ball arrives */
+  volleyBufferTimer: number;
+  /** How long the volley button has been held/buffered (short = Perfect Volley sweet spot!) */
+  volleyHoldTime: number;
 
   throwAnimTimer: number;
   tackleTimer: number;
@@ -92,7 +100,7 @@ export interface BallState {
 }
 
 export interface SimEvent {
-  type: 'goal' | 'dome' | 'star' | 'multiplier' | 'warp' | 'tackle' | 'throw' | 'banner';
+  type: 'goal' | 'dome' | 'star' | 'multiplier' | 'warp' | 'tackle' | 'throw' | 'volley' | 'banner';
   team?: number;
   index?: number;
   x?: number;
