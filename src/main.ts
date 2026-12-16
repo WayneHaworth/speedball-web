@@ -351,20 +351,32 @@ async function bootstrap(): Promise<void> {
     const scaled = Math.min(1, (m - PAD_DEADZONE) / (1 - PAD_DEADZONE));
     return [(x / m) * scaled, (y / m) * scaled];
   };
+  let lastActivePadIndex = -1;
+  let announcedPadIndex = -1;
   window.addEventListener('gamepadconnected', (e) => {
-    hud.showBanner('CONTROLLER CONNECTED', '#59e0ff', 1.2);
-    console.info('[pad] connected:', e.gamepad.id);
+    console.info('[pad] connected:', e.gamepad.index, e.gamepad.id, e.gamepad.mapping || '(non-standard mapping)');
   });
   function pollGamepad(): { lx: number; ly: number; rx: number; ry: number; primary: boolean } | null {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    // Other HID devices (racing wheels, pedals, flight sticks) also appear as gamepads, often in slot 0,
+    // and their resting axes can read as a full stick push. Prefer a pad with the browser's "standard"
+    // controller layout; otherwise use whichever device last had a button pressed.
     let gp: Gamepad | null = null;
     for (const p of pads) {
-      if (p && p.connected) {
-        gp = p;
-        break;
-      }
+      if (!p || !p.connected) continue;
+      if (p.buttons.some((b) => b.pressed)) lastActivePadIndex = p.index;
+      if (!gp && p.mapping === 'standard') gp = p;
+    }
+    if (!gp && lastActivePadIndex >= 0) {
+      const p = pads[lastActivePadIndex];
+      if (p && p.connected) gp = p;
     }
     if (!gp) return null;
+    if (gp.index !== announcedPadIndex) {
+      announcedPadIndex = gp.index;
+      hud.showBanner('CONTROLLER READY', '#59e0ff', 1.2);
+      console.info('[pad] using', gp.index, gp.id, gp.mapping || '(non-standard mapping)');
+    }
     const pressed = (i: number) => !!gp!.buttons[i]?.pressed;
     const edge = (i: number) => {
       const now = pressed(i);
