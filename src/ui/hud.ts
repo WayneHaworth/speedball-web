@@ -13,7 +13,7 @@ export interface HudCallbacks {
   onLightingChange: (
     key:
       | 'ambient' | 'key' | 'flood' | 'ballSpot' | 'ballCone' | 'pom' | 'tileGap' | 'bevel' | 'ao' | 'rough'
-      | 'variety' | 'tintVar' | 'grime' | 'grimeOpacity' | 'grimeScale' | 'decals' | 'bolts',
+      | 'variety' | 'tintVar' | 'grime' | 'grimeOpacity' | 'grimeScale' | 'decals' | 'decalOpacity' | 'bolts',
     val: number,
   ) => void;
   onBallSpotColor: (hex: string | 'team') => void;
@@ -263,6 +263,10 @@ export class GameHUD {
           <input type="range" id="sl-decals" min="0" max="80" step="1" value="12" />
         </div>
         <div class="slider-row">
+          <div class="slider-head"><span>Scuff Opacity</span><span id="val-decal-opacity">0.50</span></div>
+          <input type="range" id="sl-decal-opacity" min="0" max="1" step="0.05" value="0.50" />
+        </div>
+        <div class="slider-row">
           <div class="slider-head"><span>Bolt Heads</span><span id="val-bolts">0.50x</span></div>
           <input type="range" id="sl-bolts" min="0" max="1.6" step="0.05" value="0.50" />
         </div>
@@ -405,6 +409,7 @@ export class GameHUD {
     bindSlider('#sl-grime-opacity', '#val-grime-opacity', (v) => v.toFixed(2), (v) => cb.onLightingChange('grimeOpacity', v));
     bindSlider('#sl-grime-scale', '#val-grime-scale', (v) => `${v.toFixed(1)}m`, (v) => cb.onLightingChange('grimeScale', v));
     bindSlider('#sl-decals', '#val-decals', (v) => `${Math.round(v)}`, (v) => cb.onLightingChange('decals', v));
+    bindSlider('#sl-decal-opacity', '#val-decal-opacity', (v) => v.toFixed(2), (v) => cb.onLightingChange('decalOpacity', v));
     bindSlider('#sl-bolts', '#val-bolts', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('bolts', v));
 
     // Debounce procedural Tile Gap re-bake slightly while dragging so dragging stays 100% buttery!

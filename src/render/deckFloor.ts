@@ -84,6 +84,7 @@ export class DeckFloor {
   private decalMeshes: THREE.InstancedMesh[] = [];
   private decalSpots: DecalSpot[] = [];
   private decalCount = 12;
+  private decalOpacity = 0.5;
 
   constructor(u: DeckUniforms) {
     this.tex = createDeckTextures(1.4);
@@ -387,6 +388,11 @@ export class DeckFloor {
     }
     g.restore();
 
+    // Bake at double strength so the opacity slider (default 0.5) can go up to 2x heavier than the original look
+    const img = g.getImageData(0, 0, c.width, c.height);
+    for (let i = 3; i < img.data.length; i += 4) img.data[i] = Math.min(255, img.data[i] * 2);
+    g.putImageData(img, 0, 0);
+
     const decalTex = new THREE.CanvasTexture(c);
     decalTex.colorSpace = THREE.SRGBColorSpace;
     decalTex.anisotropy = 8;
@@ -413,6 +419,7 @@ export class DeckFloor {
         depthWrite: false,
         roughness: k === 3 ? 0.35 : 0.9,
         metalness: 0,
+        opacity: this.decalOpacity,
         polygonOffset: true,
         polygonOffsetFactor: -4,
         polygonOffsetUnits: -4,
@@ -458,6 +465,11 @@ export class DeckFloor {
       this.decalMeshes[k].count = counts[k];
       this.decalMeshes[k].instanceMatrix.needsUpdate = true;
     }
+  }
+
+  setDecalOpacity(v: number): void {
+    this.decalOpacity = v;
+    for (const m of this.decalMeshes) (m.material as THREE.MeshStandardMaterial).opacity = v;
   }
 
   setVariety(v: number): void {

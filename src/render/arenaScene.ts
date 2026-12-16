@@ -993,6 +993,10 @@ export class ArenaScene {
     this.deck.setDecalCount(n);
   }
 
+  setDeckDecalOpacity(v: number): void {
+    this.deck.setDecalOpacity(v);
+  }
+
   setDeckBolts(scale: number): void {
     this.deck.setBoltScale(scale);
   }
