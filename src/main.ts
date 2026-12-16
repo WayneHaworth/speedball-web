@@ -340,9 +340,63 @@ async function bootstrap(): Promise<void> {
   const ballVelVec = new THREE.Vector3();
   const humanPosVec = new THREE.Vector3();
 
+  // ---- Gamepad (standard mapping: Xbox / PlayStation / most pads in Chrome) ----
+  // Left stick: move (analog).  A/Cross or RT: shoot / pass / tackle (hold to charge).
+  // X/Square, LB or RB: switch player.  Right stick while charging: precise aim.
+  const PAD_DEADZONE = 0.18;
+  const prevPadButtons: boolean[] = [];
+  const readStick = (x: number, y: number): [number, number] => {
+    const m = Math.hypot(x, y);
+    if (m < PAD_DEADZONE) return [0, 0];
+    const scaled = Math.min(1, (m - PAD_DEADZONE) / (1 - PAD_DEADZONE));
+    return [(x / m) * scaled, (y / m) * scaled];
+  };
+  window.addEventListener('gamepadconnected', (e) => {
+    hud.showBanner('CONTROLLER CONNECTED', '#59e0ff', 1.2);
+    console.info('[pad] connected:', e.gamepad.id);
+  });
+  function pollGamepad(): { lx: number; ly: number; rx: number; ry: number; primary: boolean } | null {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    let gp: Gamepad | null = null;
+    for (const p of pads) {
+      if (p && p.connected) {
+        gp = p;
+        break;
+      }
+    }
+    if (!gp) return null;
+    const pressed = (i: number) => !!gp!.buttons[i]?.pressed;
+    const edge = (i: number) => {
+      const now = pressed(i);
+      const was = prevPadButtons[i] ?? false;
+      prevPadButtons[i] = now;
+      return now && !was;
+    };
+    const shootA = edge(0);
+    const shootRT = edge(7);
+    if (shootA || shootRT) {
+      primaryJustPressed = true;
+      primaryPressSeq++;
+    }
+    const swX = edge(2);
+    const swLB = edge(4);
+    const swRB = edge(5);
+    if (swX || swLB || swRB) {
+      switchJustPressed = true;
+      switchPressSeq++;
+    }
+    const [lx, ly] = readStick(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
+    const [rx, ry] = readStick(gp.axes[2] ?? 0, gp.axes[3] ?? 0);
+    return { lx, ly, rx, ry, primary: pressed(0) || pressed(7) };
+  }
+
   function buildCurrentInput(): HumanInput {
-    const ix = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-    const iz = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
+    const pad = pollGamepad();
+    const kx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    const kz = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
+    // Stick down = +1, same convention as the S key
+    const ix = Math.max(-1, Math.min(1, kx + (pad?.lx ?? 0)));
+    const iz = Math.max(-1, Math.min(1, kz + (pad?.ly ?? 0)));
     const fwd = cameraRig.getForwardXZ();
     const right = cameraRig.getRightXZ();
     const moveX = right.x * ix + fwd.x * -iz;
@@ -350,11 +404,25 @@ async function bootstrap(): Promise<void> {
 
     let aimWorldX = 0;
     let aimWorldZ = 0;
-    if (useMouseAim && !cameraRig.isOrbiting()) {
+    let aimFromTarget = useMouseAim && !cameraRig.isOrbiting();
+    if (aimFromTarget) {
       raycaster.setFromCamera(new THREE.Vector2(mouseNdcX, mouseNdcY), cameraRig.camera);
       if (raycaster.ray.intersectPlane(aimPlane, aimHit)) {
         aimWorldX = aimHit.x;
         aimWorldZ = aimHit.z;
+      }
+    }
+    // Right stick: point the shot directly (camera-relative), overriding mouse aim
+    if (pad && (pad.rx !== 0 || pad.ry !== 0)) {
+      const localId = isGuest() ? roomClient.status.clientId : 'local';
+      const lp = latestSnap.players.find((p) => p.controlledBy === localId);
+      if (lp) {
+        const dx = right.x * pad.rx + fwd.x * -pad.ry;
+        const dz = right.z * pad.rx + fwd.z * -pad.ry;
+        const dl = Math.hypot(dx, dz) || 1;
+        aimWorldX = lp.x + (dx / dl) * 10;
+        aimWorldZ = lp.z + (dz / dl) * 10;
+        aimFromTarget = true;
       }
     }
 
@@ -366,10 +434,10 @@ async function bootstrap(): Promise<void> {
       moveZ,
       steerX: ix,
       steerZ: iz,
-      primaryHeld: keys.has('Space'),
+      primaryHeld: keys.has('Space') || !!pad?.primary,
       primaryJustPressed,
       switchJustPressed,
-      useMouseAim: useMouseAim && !cameraRig.isOrbiting(),
+      useMouseAim: aimFromTarget,
       aimWorldX,
       aimWorldZ,
     };
