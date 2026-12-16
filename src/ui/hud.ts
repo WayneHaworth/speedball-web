@@ -18,7 +18,7 @@ export interface HudCallbacks {
   onFloodTrackToggle: (enabled: boolean) => void;
   onSmokeChange: (key: 'density' | 'speed' | 'height', val: number) => void;
   onTuningChange: (
-    key: 'chipLift' | 'chipCeiling' | 'aftertouchWindow' | 'curveStrength' | 'chargeMoveScale' | 'aimTurnRate' | 'deadzone',
+    key: 'chipKick' | 'chipLift' | 'chipCeiling' | 'aftertouchWindow' | 'curveStrength' | 'chargeMoveScale' | 'aimTurnRate' | 'deadzone',
     val: number,
   ) => void;
   onJoinRoom: (code: string) => void;
@@ -131,6 +131,10 @@ export class GameHUD {
         </div>
 
         <div class="section-title" style="margin-top:4px;">GAMEPLAY DIALS</div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Chip Kick (instant)</span><span id="val-chip-kick">9.0</span></div>
+          <input type="range" id="sl-chip-kick" min="0" max="25" step="0.5" value="9" />
+        </div>
         <div class="slider-row">
           <div class="slider-head"><span>Chip Lift</span><span id="val-chip-lift">60</span></div>
           <input type="range" id="sl-chip-lift" min="0" max="140" step="2" value="60" />
@@ -317,6 +321,7 @@ export class GameHUD {
     bindSlider('#sl-smoke-density', '#val-smoke-density', (v) => v.toFixed(2), (v) => cb.onSmokeChange('density', v));
     bindSlider('#sl-smoke-speed', '#val-smoke-speed', (v) => `${v.toFixed(2)}x`, (v) => cb.onSmokeChange('speed', v));
     bindSlider('#sl-smoke-height', '#val-smoke-height', (v) => `${v.toFixed(2)}m`, (v) => cb.onSmokeChange('height', v));
+    bindSlider('#sl-chip-kick', '#val-chip-kick', (v) => v.toFixed(1), (v) => cb.onTuningChange('chipKick', v));
     bindSlider('#sl-chip-lift', '#val-chip-lift', (v) => `${Math.round(v)}`, (v) => cb.onTuningChange('chipLift', v));
     bindSlider('#sl-chip-cap', '#val-chip-cap', (v) => `${v.toFixed(1)}m`, (v) => cb.onTuningChange('chipCeiling', v));
     bindSlider('#sl-at-window', '#val-at-window', (v) => `${v.toFixed(2)}x`, (v) => cb.onTuningChange('aftertouchWindow', v));

@@ -44,7 +44,8 @@ function moveToward(cur: number, target: number, maxDelta: number): number {
  * Live-tunable gameplay feel (driven by the GAMEPLAY DIALS sliders in the HUD).
  * - chargeMoveScale: speed multiplier while charging a throw
  * - aimTurnRate: rad/s the throw aim swings toward the stick while charging
- * - chipLift: upward accel from pull-back aftertouch (gravity is 28, so > 28 genuinely climbs)
+ * - chipKick: instant upward velocity on the first frame of pull-back (makes the loft respond immediately)
+ * - chipLift: sustained upward accel while still pulling back (gravity is 28, so > 28 genuinely climbs)
  * - chipCeiling: chips stop climbing at this height (crossbar 3.2; outfield catch height ~1.9)
  * - aftertouchWindow: multiplier on how long after release aftertouch stays active
  * - curveStrength: multiplier on sideways aftertouch bend
@@ -52,6 +53,7 @@ function moveToward(cur: number, target: number, maxDelta: number): number {
 export const TUNING = {
   chargeMoveScale: 0.5,
   aimTurnRate: 14.0,
+  chipKick: 9.0,
   chipLift: 60.0,
   chipCeiling: 4.5,
   aftertouchWindow: 1.0,
@@ -372,6 +374,7 @@ export class GameSim {
   private aftertouchMaxTime = 0;
   private aftertouchCurveRate = 0;
   private aftertouchPower = 0;
+  private aftertouchChipped = false;
 
   ball: BallState = {
     x: 0,
@@ -499,6 +502,7 @@ export class GameSim {
     this.aftertouchMaxTime = 0;
     this.aftertouchCurveRate = 0;
     this.aftertouchPower = 0;
+    this.aftertouchChipped = false;
     this.ball.aftertouchTimer = 0;
   }
 
@@ -1189,6 +1193,7 @@ export class GameSim {
       this.ball.aftertouchTimer = this.aftertouchMaxTime;
       this.aftertouchCurveRate = stats.aftertouchCurve * power * TUNING.curveStrength;
       this.aftertouchPower = power;
+      this.aftertouchChipped = false;
       this.ball.aftertouchSpin = 0;
       this.ball.aftertouchLoft = 0;
     } else {
@@ -1738,6 +1743,11 @@ export class GameSim {
         } else if (along < -0.15) {
           // Sensible Soccer style chip: pulling back just after release lifts the ball decisively
           // (stronger than gravity, so it really climbs), capped below the crossbar so lobs can still score.
+          if (!this.aftertouchChipped) {
+            // First frame of pull-back: pop the ball up straight away
+            this.aftertouchChipped = true;
+            this.ball.vy = Math.max(this.ball.vy, 0) + -along * TUNING.chipKick * this.aftertouchPower * fade;
+          }
           if (this.ball.y < TUNING.chipCeiling) {
             this.ball.vy += -along * TUNING.chipLift * this.aftertouchPower * fade * dt;
           } else if (this.ball.vy > 0) {
