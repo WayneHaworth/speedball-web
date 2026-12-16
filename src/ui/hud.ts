@@ -115,10 +115,10 @@ export class GameHUD {
           <button class="hud-btn" data-local-p="coop">2P Co-op</button>
         </div>
         <div class="btn-row">
-          <button class="hud-btn active" id="btn-open-pitch">Open Pitch</button>
-          <button class="hud-btn" id="btn-indoor-arena">Indoor Walls</button>
+          <button class="hud-btn" id="btn-open-pitch">Open Pitch</button>
+          <button class="hud-btn active" id="btn-indoor-arena">Glass Rink</button>
         </div>
-        <div class="btn-grid" id="goal-style-row">
+        <div class="btn-grid" id="goal-style-row" style="display:none;">
           <button class="hud-btn" data-goal="hex">Hex Gate</button>
           <button class="hud-btn" data-goal="cage">Steel Cage</button>
           <button class="hud-btn active" data-goal="gate">Blast Gate</button>

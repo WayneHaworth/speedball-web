@@ -5,9 +5,7 @@ import {
   GOAL_HEIGHT,
   PITCH_HALF_L,
   PITCH_HALF_W,
-  WALL_HEIGHT,
 } from '../sim/constants.ts';
-import { DECK_COLS, DECK_ROWS } from './deckTextures.ts';
 
 function makeRng(seed: number): () => number {
   let s = seed;
@@ -17,582 +15,688 @@ function makeRng(seed: number): () => number {
   };
 }
 
-export interface WallPBRTextures {
-  albedo: THREE.CanvasTexture;
-  normal: THREE.DataTexture;
-  roughness: THREE.CanvasTexture;
-  emissive: THREE.CanvasTexture;
+interface PathSample {
+  x: number;
+  z: number;
+  /** Outward unit normal in XZ */
+  nx: number;
+  nz: number;
+  /** Arc length from start of polyline */
+  s: number;
 }
 
 /**
- * Generates sleek futuristic 2099 cyber-sport arena bulkhead PBR textures
- * (albedo + Sobel normal + roughness + subtle emissive accent seams):
- * chamfered dark titanium armor plates, recessed hexagonal cooling cells,
- * scuffed lower impact bumper, and crisp thin sci-fi light channels.
+ * Generates one smooth half-loop (West or East) of a rounded-rectangle hockey rink,
+ * running from the North goal post around the curved corners & straightaway to the South goal post.
  */
-export function createWallBulkheadTextures(): WallPBRTextures {
+function buildRinkSidePath(
+  side: -1 | 1,
+  hw: number,
+  hl: number,
+  cornerR: number,
+  goalGapHalfW: number,
+): PathSample[] {
+  const pts: { x: number; z: number; nx: number; nz: number }[] = [];
+  const push = (x: number, z: number, nx: number, nz: number) => {
+    pts.push({ x, z, nx, nz });
+  };
+
+  const cX = side * (hw - cornerR);
+  const cZN = -(hl - cornerR);
+  const cZS = hl - cornerR;
+
+  // 1. North end straight segment from goal post outward to North corner tangent
+  const straightEndSteps = 6;
+  const xStart = side * goalGapHalfW;
+  const xCorner = side * (hw - cornerR);
+  for (let i = 0; i <= straightEndSteps; i++) {
+    const t = i / straightEndSteps;
+    push(xStart + (xCorner - xStart) * t, -hl, 0, -1);
+  }
+
+  // 2. North curved corner arc (90 deg smooth hockey-rink radius)
+  const arcSteps = 16;
+  for (let i = 1; i <= arcSteps; i++) {
+    const t = i / arcSteps;
+    const ang = t * (Math.PI * 0.5); // 0 -> PI/2
+    const nx = side * Math.sin(ang);
+    const nz = -Math.cos(ang);
+    push(cX + nx * cornerR, cZN + nz * cornerR, nx, nz);
+  }
+
+  // 3. Long straightaway along West/East touchline
+  const sideSteps = 18;
+  for (let i = 1; i <= sideSteps; i++) {
+    const t = i / sideSteps;
+    const z = cZN + (cZS - cZN) * t;
+    push(side * hw, z, side, 0);
+  }
+
+  // 4. South curved corner arc
+  for (let i = 1; i <= arcSteps; i++) {
+    const t = i / arcSteps;
+    const ang = t * (Math.PI * 0.5);
+    const nx = side * Math.cos(ang);
+    const nz = Math.sin(ang);
+    push(cX + nx * cornerR, cZS + nz * cornerR, nx, nz);
+  }
+
+  // 5. South end straight segment inward to South goal post
+  for (let i = 1; i <= straightEndSteps; i++) {
+    const t = i / straightEndSteps;
+    push(xCorner + (xStart - xCorner) * t, hl, 0, 1);
+  }
+
+  // If side === -1, reverse ordering so every swept triangle maintains consistent outward winding!
+  if (side < 0) pts.reverse();
+
+  // Compute cumulative arc length
+  const out: PathSample[] = [];
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    if (i > 0) {
+      s += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+    }
+    out.push({ ...pts[i], s });
+  }
+  return out;
+}
+
+/**
+ * Generates a full closed 360-degree rounded-stadium oval path (zero corner seams or gaps!).
+ */
+function buildClosedOvalPath(hw: number, hl: number, cornerR: number, arcSegs = 18): PathSample[] {
+  const pts: { x: number; z: number; nx: number; nz: number }[] = [];
+  const r = Math.min(cornerR, hw - 0.5, hl - 0.5);
+  const cx = hw - r;
+  const cz = hl - r;
+
+  // Traverse clockwise in XZ (+X right, +Z down): North-East -> South-East -> South-West -> North-West
+  const corners: { cx: number; cz: number; a0: number; a1: number }[] = [
+    { cx: cx, cz: -cz, a0: -Math.PI * 0.5, a1: 0 }, // NE: (0,-1) -> (1,0)
+    { cx: cx, cz: cz, a0: 0, a1: Math.PI * 0.5 }, // SE: (1,0) -> (0,1)
+    { cx: -cx, cz: cz, a0: Math.PI * 0.5, a1: Math.PI }, // SW: (0,1) -> (-1,0)
+    { cx: -cx, cz: -cz, a0: Math.PI, a1: Math.PI * 1.5 }, // NW: (-1,0) -> (0,-1)
+  ];
+
+  for (let c = 0; c < 4; c++) {
+    const cur = corners[c];
+    for (let i = 0; i <= arcSegs; i++) {
+      const t = i / arcSegs;
+      const a = cur.a0 + (cur.a1 - cur.a0) * t;
+      const nx = Math.cos(a);
+      const nz = Math.sin(a);
+      pts.push({ x: cur.cx + nx * r, z: cur.cz + nz * r, nx, nz });
+    }
+  }
+
+  const out: PathSample[] = [];
+  let s = 0;
+  for (let i = 0; i < pts.length; i++) {
+    if (i > 0) s += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+    out.push({ ...pts[i], s });
+  }
+  return out;
+}
+
+/**
+ * Sweeps a 2D cross-section profile `[outwardOffset, heightY][]` smoothly along a PathSample[]
+ * polyline (open or closed) to produce crisp curved stadium walls, glass panels, rails & seating bowls!
+ */
+function buildSweptProfileGeometry(
+  path: PathSample[],
+  profile: [number, number][],
+  closed: boolean,
+  uScale = 0.25,
+): THREE.BufferGeometry {
+  const nPath = path.length;
+  const nProf = profile.length;
+  const ringCount = closed ? nPath + 1 : nPath;
+
+  // Profile arc length for clean V coordinates
+  const profV: number[] = [0];
+  let totalProfLen = 0;
+  for (let j = 1; j < nProf; j++) {
+    totalProfLen += Math.hypot(profile[j][0] - profile[j - 1][0], profile[j][1] - profile[j - 1][1]);
+    profV.push(totalProfLen);
+  }
+  const invProf = totalProfLen > 0.0001 ? 1 / totalProfLen : 1;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const totalArc = path[nPath - 1].s + (closed ? Math.hypot(path[0].x - path[nPath - 1].x, path[0].z - path[nPath - 1].z) : 0);
+
+  for (let i = 0; i < ringCount; i++) {
+    const p = path[i % nPath];
+    const u = (i === nPath ? totalArc : p.s) * uScale;
+    for (let j = 0; j < nProf; j++) {
+      const [out, y] = profile[j];
+      positions.push(p.x + p.nx * out, y, p.z + p.nz * out);
+      uvs.push(u, profV[j] * invProf);
+    }
+  }
+
+  for (let i = 0; i < ringCount - 1; i++) {
+    const r0 = i * nProf;
+    const r1 = (i + 1) * nProf;
+    for (let j = 0; j < nProf - 1; j++) {
+      const a = r0 + j;
+      const b = r1 + j;
+      const c = r1 + j + 1;
+      const d = r0 + j + 1;
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Sleek brushed titanium dasher-board PBR texture (matte dark silver/charcoal plates,
+ * subtle horizontal machined seams, soft lower kick scuffs — ZERO loud neon!).
+ */
+function createDasherTextures(): { albedo: THREE.CanvasTexture; roughness: THREE.CanvasTexture } {
   const W = 512;
-  const H = 512;
-  const rng = makeRng(2099);
+  const H = 256;
+  const rng = makeRng(4411);
 
-  const albCanvas = document.createElement('canvas');
-  albCanvas.width = W;
-  albCanvas.height = H;
-  const aCtx = albCanvas.getContext('2d')!;
+  const alb = document.createElement('canvas');
+  alb.width = W;
+  alb.height = H;
+  const ctx = alb.getContext('2d')!;
 
-  const rghCanvas = document.createElement('canvas');
-  rghCanvas.width = W;
-  rghCanvas.height = H;
-  const rCtx = rghCanvas.getContext('2d')!;
+  const rgh = document.createElement('canvas');
+  rgh.width = W;
+  rgh.height = H;
+  const rctx = rgh.getContext('2d')!;
 
-  const emiCanvas = document.createElement('canvas');
-  emiCanvas.width = W;
-  emiCanvas.height = H;
-  const eCtx = emiCanvas.getContext('2d')!;
+  // Smooth machined satin titanium gradient (darker kick skirt -> sleek slate mid -> brushed silver sill)
+  const g = ctx.createLinearGradient(0, H, 0, 0);
+  g.addColorStop(0.0, '#1f2631');
+  g.addColorStop(0.22, '#2d3745');
+  g.addColorStop(0.26, '#485466');
+  g.addColorStop(0.68, '#536073');
+  g.addColorStop(0.74, '#242c38');
+  g.addColorStop(0.84, '#6a778a');
+  g.addColorStop(1.0, '#4a5668');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
 
-  const hBuf = new Float32Array(W * H);
-  const setH = (x0: number, y0: number, w: number, h: number, val: number) => {
-    const ix0 = Math.max(0, Math.floor(x0));
-    const iy0 = Math.max(0, Math.floor(y0));
-    const ix1 = Math.min(W, Math.ceil(x0 + w));
-    const iy1 = Math.min(H, Math.ceil(y0 + h));
-    for (let y = iy0; y < iy1; y++) {
-      const row = y * W;
-      for (let x = ix0; x < ix1; x++) hBuf[row + x] = val;
-    }
-  };
-  const addH = (x0: number, y0: number, w: number, h: number, delta: number) => {
-    const ix0 = Math.max(0, Math.floor(x0));
-    const iy0 = Math.max(0, Math.floor(y0));
-    const ix1 = Math.min(W, Math.ceil(x0 + w));
-    const iy1 = Math.min(H, Math.ceil(y0 + h));
-    for (let y = iy0; y < iy1; y++) {
-      const row = y * W;
-      for (let x = ix0; x < ix1; x++) hBuf[row + x] = Math.max(0, Math.min(1, hBuf[row + x] + delta));
-    }
-  };
+  rctx.fillStyle = '#888888';
+  rctx.fillRect(0, 0, W, H);
 
-  // Base dark titanium gunmetal (harmonizes with the steel deck)
-  hBuf.fill(0.72);
-  const bgGrad = aCtx.createLinearGradient(0, 0, 0, H);
-  bgGrad.addColorStop(0.0, '#1e2736');
-  bgGrad.addColorStop(0.16, '#2d394b');
-  bgGrad.addColorStop(0.72, '#273242');
-  bgGrad.addColorStop(0.75, '#171e29');
-  bgGrad.addColorStop(1.0, '#212b3a');
-  aCtx.fillStyle = bgGrad;
-  aCtx.fillRect(0, 0, W, H);
-
-  rCtx.fillStyle = '#a6a6a6'; // satin-matte anodized titanium (~0.65)
-  rCtx.fillRect(0, 0, W, H);
-
-  eCtx.fillStyle = '#000000';
-  eCtx.fillRect(0, 0, W, H);
-
-  // Subtle anisotropic brushed titanium grain
-  for (let i = 0; i < 520; i++) {
-    const y = rng() * H;
+  // Subtle brushed metal horizontal streaks
+  for (let i = 0; i < 420; i++) {
     const x = rng() * W;
-    const len = 36 + rng() * 140;
-    const bright = rng() > 0.5;
-    aCtx.fillStyle = bright ? 'rgba(170,210,255,0.035)' : 'rgba(8,12,20,0.05)';
-    aCtx.fillRect(x, y, len, 1.2);
-    rCtx.fillStyle = bright ? 'rgba(135,135,135,0.14)' : 'rgba(195,195,195,0.14)';
-    rCtx.fillRect(x, y, len, 1.8);
+    const y = rng() * H;
+    const len = 30 + rng() * 140;
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(215,230,245,0.035)' : 'rgba(10,14,22,0.045)';
+    ctx.fillRect(x, y, len, 1.2);
+    rctx.fillStyle = rng() > 0.5 ? 'rgba(110,110,110,0.14)' : 'rgba(170,170,170,0.14)';
+    rctx.fillRect(x, y, len, 1.6);
   }
 
-  // Sleek vertical bay seam + chamfered center split
-  for (const sx of [0, W * 0.5 - 2, W - 4]) {
-    aCtx.fillStyle = '#0d131d';
-    aCtx.fillRect(sx, 0, 4, H);
-    aCtx.fillStyle = 'rgba(140, 195, 255, 0.14)';
-    aCtx.fillRect(sx + 4, 0, 2, H);
-    setH(sx, 0, 4, H, 0.10);
-    addH(sx + 4, 0, 3, H, 0.08);
+  // Crisp vertical panel joints
+  for (const sx of [0, W * 0.5]) {
+    ctx.fillStyle = 'rgba(12, 16, 24, 0.72)';
+    ctx.fillRect(sx, 0, 3, H);
+    ctx.fillStyle = 'rgba(205, 222, 240, 0.16)';
+    ctx.fillRect(sx + 3, 0, 1.5, H);
   }
 
-  // Horizontal futuristic panel grooves (upper light channel, mid armor split, lower kick-bumper)
-  for (const hs of [
-    { y: 42, h: 6 },
-    { y: 214, h: 5 },
-    { y: 378, h: 8 },
-  ]) {
-    aCtx.fillStyle = '#0c121b';
-    aCtx.fillRect(0, hs.y, W, hs.h);
-    aCtx.fillStyle = 'rgba(145, 200, 255, 0.16)';
-    aCtx.fillRect(0, hs.y + hs.h, W, 2);
-    setH(0, hs.y, W, hs.h, 0.12);
-    addH(0, hs.y + hs.h, W, 4, 0.10);
-  }
-
-  // Chamfered sci-fi armor inset plates (angled corners!) in upper & lower half-bays
-  const drawChamferPlate = (x: number, y: number, w: number, h: number, ch: number) => {
-    aCtx.save();
-    aCtx.beginPath();
-    aCtx.moveTo(x + ch, y);
-    aCtx.lineTo(x + w - ch, y);
-    aCtx.lineTo(x + w, y + ch);
-    aCtx.lineTo(x + w, y + h - ch);
-    aCtx.lineTo(x + w - ch, y + h);
-    aCtx.lineTo(x + ch, y + h);
-    aCtx.lineTo(x, y + h - ch);
-    aCtx.lineTo(x, y + ch);
-    aCtx.closePath();
-    aCtx.fillStyle = '#324055';
-    aCtx.fill();
-    aCtx.lineWidth = 3.5;
-    aCtx.strokeStyle = '#0e1520';
-    aCtx.stroke();
-    aCtx.restore();
-    setH(x + 4, y + 4, w - 8, h - 8, 0.84);
-    setH(x, y, w, 3, 0.20);
-    setH(x, y + h - 3, w, 3, 0.20);
-    setH(x, y, 3, h, 0.20);
-    setH(x + w - 3, y, 3, h, 0.20);
-  };
-
-  drawChamferPlate(22, 68, W * 0.5 - 44, 126, 18);
-  drawChamferPlate(W * 0.5 + 22, 68, W * 0.5 - 44, 126, 18);
-  drawChamferPlate(22, 236, W * 0.5 - 44, 122, 16);
-  drawChamferPlate(W * 0.5 + 22, 236, W * 0.5 - 44, 122, 16);
-
-  // Subtle recessed hex-cell tech pattern inside right-top chamfer panel
-  aCtx.save();
-  aCtx.strokeStyle = 'rgba(14, 22, 34, 0.65)';
-  aCtx.lineWidth = 2;
-  const hx0 = W * 0.5 + 46;
-  const hy0 = 88;
-  const rHex = 13;
-  for (let row = 0; row < 4; row++) {
-    for (let col = 0; col < 7; col++) {
-      const cx = hx0 + col * (rHex * 1.78) + (row % 2) * (rHex * 0.89);
-      const cy = hy0 + row * (rHex * 1.54);
-      if (cx > W - 46 || cy > 176) continue;
-      aCtx.beginPath();
-      for (let k = 0; k < 6; k++) {
-        const ang = (k / 6) * Math.PI * 2 + Math.PI / 6;
-        const px = cx + Math.cos(ang) * rHex;
-        const py = cy + Math.sin(ang) * rHex;
-        if (k === 0) aCtx.moveTo(px, py);
-        else aCtx.lineTo(px, py);
-      }
-      aCtx.closePath();
-      aCtx.stroke();
-      setH(cx - 8, cy - 8, 16, 16, 0.56);
-    }
-  }
-  aCtx.restore();
-
-  // Crisp glowing sci-fi light channels (subtle segmented LED bars baked into emissive map!)
-  eCtx.fillStyle = '#4ad4ff';
-  // Thin upper accent strip segments
-  eCtx.fillRect(36, 20, W * 0.5 - 72, 5);
-  eCtx.fillRect(W * 0.5 + 36, 20, W * 0.5 - 72, 5);
-  // Subtle lower tech-channel pulse dashes right above kick-plate
-  eCtx.fillStyle = '#38a8ff';
-  for (let x = 28; x < W - 28; x += 64) {
-    eCtx.fillRect(x, 368, 34, 4);
-  }
-  // Tiny corner tech status pips on chamfer panels
-  eCtx.fillStyle = '#7ce8ff';
-  eCtx.fillRect(42, 82, 16, 4);
-  eCtx.fillRect(W * 0.5 + 42, 250, 16, 4);
-
-  // Also paint bright backing in albedo where emissive strips sit
-  aCtx.fillStyle = '#70d8ff';
-  aCtx.fillRect(36, 20, W * 0.5 - 72, 5);
-  aCtx.fillRect(W * 0.5 + 36, 20, W * 0.5 - 72, 5);
-
-  // Scuffed lower kinetic kick-plate (y: 386..508) so ball impacts still feel physical & grounded!
-  for (let i = 0; i < 36; i++) {
+  // Subtle rubber/steel kick marks along bottom kick skirt
+  for (let i = 0; i < 28; i++) {
     const sx = rng() * W;
-    const sy = 392 + rng() * 112;
-    const r = 6 + rng() * 16;
-    aCtx.fillStyle = `rgba(10, 14, 22, ${0.09 + rng() * 0.12})`;
-    aCtx.beginPath();
-    aCtx.ellipse(sx, sy, r * 1.7, r * 0.5, (rng() - 0.5) * 0.25, 0, Math.PI * 2);
-    aCtx.fill();
-    rCtx.fillStyle = `rgba(225, 225, 225, ${0.14 + rng() * 0.16})`;
-    rCtx.beginPath();
-    rCtx.ellipse(sx, sy, r * 1.5, r * 0.45, 0, 0, Math.PI * 2);
-    rCtx.fill();
+    const sy = H * 0.76 + rng() * (H * 0.22);
+    ctx.fillStyle = `rgba(12, 15, 20, ${0.08 + rng() * 0.10})`;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 8 + rng() * 16, 2.5 + rng() * 4, (rng() - 0.5) * 0.2, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Bake 3x3 Sobel normal map from hBuf
-  const nData = new Uint8Array(W * H * 4);
-  const strength = 3.4;
-  const sampleH = (x: number, y: number) => hBuf[((y + H) % H) * W + ((x + W) % W)];
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const tl = sampleH(x - 1, y - 1);
-      const t = sampleH(x, y - 1);
-      const tr = sampleH(x + 1, y - 1);
-      const l = sampleH(x - 1, y);
-      const r = sampleH(x + 1, y);
-      const bl = sampleH(x - 1, y + 1);
-      const b = sampleH(x, y + 1);
-      const br = sampleH(x + 1, y + 1);
-      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
-      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
-      const dz = 1.0;
-      const inv = 1 / Math.hypot(dx, dy, dz);
-      const idx = (y * W + x) * 4;
-      nData[idx] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
-      nData[idx + 1] = Math.round((dy * inv * 0.5 + 0.5) * 255);
-      nData[idx + 2] = Math.round((dz * inv * 0.5 + 0.5) * 255);
-      nData[idx + 3] = 255;
-    }
-  }
-
-  const albedo = new THREE.CanvasTexture(albCanvas);
+  const albedo = new THREE.CanvasTexture(alb);
   albedo.colorSpace = THREE.SRGBColorSpace;
   albedo.wrapS = THREE.RepeatWrapping;
   albedo.wrapT = THREE.ClampToEdgeWrapping;
   albedo.anisotropy = 8;
 
-  const normal = new THREE.DataTexture(nData, W, H, THREE.RGBAFormat);
-  normal.wrapS = THREE.RepeatWrapping;
-  normal.wrapT = THREE.ClampToEdgeWrapping;
-  normal.needsUpdate = true;
-
-  const roughness = new THREE.CanvasTexture(rghCanvas);
+  const roughness = new THREE.CanvasTexture(rgh);
   roughness.wrapS = THREE.RepeatWrapping;
   roughness.wrapT = THREE.ClampToEdgeWrapping;
 
-  const emissive = new THREE.CanvasTexture(emiCanvas);
-  emissive.colorSpace = THREE.SRGBColorSpace;
-  emissive.wrapS = THREE.RepeatWrapping;
-  emissive.wrapT = THREE.ClampToEdgeWrapping;
-
-  return { albedo, normal, roughness, emissive };
+  return { albedo, roughness };
 }
 
 /**
- * Translucent futuristic plasma energy-barrier texture with fine diagonal hex/scanline weave.
+ * Desaturated, photographic atmospheric crowd & stepped bowl texture (Concept B look:
+ * dark moody rows with soft naturalistic spectators fading smoothly into cool stadium mist —
+ * ZERO cartoon rainbow dots!).
  */
-function createEnergyBarrierTexture(): THREE.CanvasTexture {
-  const W = 256;
-  const H = 128;
+function createPhotorealBowlTexture(): THREE.CanvasTexture {
+  const W = 1024;
+  const H = 512;
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
   const ctx = c.getContext('2d')!;
+  const rng = makeRng(8842);
 
-  const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0.0, 'rgba(95, 215, 255, 0.34)');
-  grad.addColorStop(0.12, 'rgba(70, 175, 255, 0.14)');
-  grad.addColorStop(0.85, 'rgba(60, 155, 245, 0.12)');
-  grad.addColorStop(1.0, 'rgba(95, 215, 255, 0.38)');
-  ctx.fillStyle = grad;
+  // Atmospheric dark concrete seating background
+  const bg = ctx.createLinearGradient(0, H, 0, 0);
+  bg.addColorStop(0.0, '#101620');
+  bg.addColorStop(0.6, '#151d2a');
+  bg.addColorStop(1.0, '#0b1018');
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle horizontal energy scanlines
-  ctx.fillStyle = 'rgba(130, 225, 255, 0.16)';
-  for (let y = 0; y < H; y += 8) {
-    ctx.fillRect(0, y, W, 1.5);
+  const rows = 18;
+  const rowH = H / rows;
+  const palette = [
+    [54, 62, 74],
+    [68, 76, 88],
+    [42, 50, 62],
+    [82, 74, 68],
+    [64, 82, 98],
+    [94, 66, 66],
+    [102, 96, 86],
+    [48, 60, 72],
+  ];
+
+  for (let r = 0; r < rows; r++) {
+    const y = r * rowH;
+    // Depth-faded concrete riser step
+    const shade = 0.72 + (1 - r / rows) * 0.28;
+    ctx.fillStyle = `rgb(${Math.round(18 * shade)}, ${Math.round(24 * shade)}, ${Math.round(34 * shade)})`;
+    ctx.fillRect(0, y, W, rowH * 0.62);
+    ctx.fillStyle = '#090d14';
+    ctx.fillRect(0, y + rowH * 0.62, W, rowH * 0.38);
+
+    // Dense, muted, realistically scaled seated crowd silhouettes (varied shoulders/heads)
+    for (let x = 5; x < W - 5; x += 7) {
+      // Clean wide concrete stair aisles spaced neatly
+      const aisleMod = x % 256;
+      if (aisleMod < 18 || aisleMod > 238) continue;
+      if (rng() < 0.14) continue;
+      const [cr, cg, cb] = palette[Math.floor(rng() * palette.length)];
+      const lum = (0.55 + rng() * 0.55) * shade;
+      const jx = x + (rng() - 0.5) * 2.4;
+      const jy = y + rowH * 0.50 + (rng() - 0.5) * 2.2;
+
+      // Jacket / torso
+      ctx.fillStyle = `rgba(${Math.round(cr * lum)}, ${Math.round(cg * lum)}, ${Math.round(cb * lum)}, 0.88)`;
+      ctx.beginPath();
+      ctx.ellipse(jx, jy + 2, 3.2, 3.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Head
+      const headL = (0.65 + rng() * 0.35) * shade;
+      ctx.fillStyle = `rgba(${Math.round(108 * headL)}, ${Math.round(98 * headL)}, ${Math.round(94 * headL)}, 0.82)`;
+      ctx.beginPath();
+      ctx.arc(jx, jy - 2.6, 1.85, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Subtle soft warm-white stair step ticks along aisles
+    for (let ax = 0; ax < W; ax += 256) {
+      ctx.fillStyle = 'rgba(185, 212, 240, 0.22)';
+      ctx.fillRect(ax + 16, y + rowH * 0.55, 2, 2);
+      if (ax > 0) ctx.fillRect(ax - 18, y + rowH * 0.55, 2, 2);
+    }
   }
-  // Fine diagonal tech lattice
-  ctx.strokeStyle = 'rgba(110, 215, 255, 0.12)';
-  ctx.lineWidth = 1;
-  for (let x = -H; x < W + H; x += 24) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x + H * 0.6, H);
-    ctx.stroke();
+
+  // Soft vertical aisle shadows & subtle overhead vignette so top rows melt into stadium shadow
+  for (let ax = 0; ax <= W; ax += 256) {
+    ctx.fillStyle = 'rgba(12, 17, 25, 0.45)';
+    ctx.fillRect(ax - 14, 0, 28, H);
   }
+  const vig = ctx.createLinearGradient(0, 0, 0, H);
+  vig.addColorStop(0.0, 'rgba(6, 10, 16, 0.72)');
+  vig.addColorStop(0.28, 'rgba(6, 10, 16, 0.12)');
+  vig.addColorStop(0.85, 'rgba(6, 10, 16, 0.10)');
+  vig.addColorStop(1.0, 'rgba(6, 10, 16, 0.65)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, W, H);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 8;
   return tex;
 }
 
 /**
- * Sleek Neo-Coliseum tiered crowd stands with glowing cyber-aisle strips & sparse visor/jersey lights.
+ * Frosted glowing energy-glass texture for Concept B's sculpted goal pod side/back windows.
  */
-function createFuturisticStandsTexture(): THREE.CanvasTexture {
-  const W = 512;
-  const H = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d')!;
-  const rng = makeRng(3088);
+function createGoalPodEnergyTexture(): THREE.CanvasTexture {
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#090e17';
-  ctx.fillRect(0, 0, W, H);
+  const rad = ctx.createRadialGradient(S * 0.5, S * 0.5, S * 0.05, S * 0.5, S * 0.5, S * 0.62);
+  rad.addColorStop(0.0, 'rgba(165, 225, 255, 0.42)');
+  rad.addColorStop(0.55, 'rgba(92, 175, 240, 0.24)');
+  rad.addColorStop(1.0, 'rgba(160, 220, 255, 0.58)');
+  ctx.fillStyle = rad;
+  ctx.fillRect(0, 0, S, S);
 
-  const rows = 10;
-  const rowH = H / rows;
-  for (let r = 0; r < rows; r++) {
-    const y = r * rowH;
-    ctx.fillStyle = r % 2 === 0 ? '#0e1624' : '#121c2e';
-    ctx.fillRect(0, y, W, rowH * 0.68);
-    ctx.fillStyle = '#060a11';
-    ctx.fillRect(0, y + rowH * 0.68, W, rowH * 0.32);
-
-    // Subtle crisp LED stair-edge guide line on every 3rd tier
-    if (r % 3 === 0) {
-      ctx.fillStyle = 'rgba(72, 184, 255, 0.18)';
-      ctx.fillRect(0, y + rowH * 0.66, W, 1.5);
-    }
-
-    for (let x = 6; x < W - 6; x += 9) {
-      if (Math.abs(x - W * 0.25) < 15 || Math.abs(x - W * 0.75) < 15) continue;
-      if (rng() < 0.24) continue;
-      const jx = x + (rng() - 0.5) * 3;
-      const jy = y + rowH * 0.52 + (rng() - 0.5) * 2;
-      const roll = rng();
-      if (roll < 0.10) ctx.fillStyle = 'rgba(64, 212, 255, 0.62)';
-      else if (roll < 0.18) ctx.fillStyle = 'rgba(255, 76, 92, 0.58)';
-      else if (roll < 0.22) ctx.fillStyle = 'rgba(255, 214, 102, 0.50)';
-      else ctx.fillStyle = `rgba(${24 + Math.floor(rng() * 20)}, ${36 + Math.floor(rng() * 26)}, ${56 + Math.floor(rng() * 34)}, 0.85)`;
-      ctx.fillRect(jx - 3, jy - 2, 6, 4.5);
-      ctx.beginPath();
-      ctx.arc(jx, jy - 4.2, 2.0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    for (const ax of [W * 0.25 - 14, W * 0.25 + 13, W * 0.75 - 14, W * 0.75 + 13]) {
-      ctx.fillStyle = 'rgba(92, 224, 255, 0.65)';
-      ctx.fillRect(ax, y + rowH * 0.42, 2.5, 3.2);
-    }
+  // Subtle fine glass grid & frosted plasma wisps
+  ctx.strokeStyle = 'rgba(200, 238, 255, 0.16)';
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i <= S; i += 32) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, S);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i);
+    ctx.lineTo(S, i);
+    ctx.stroke();
   }
+  ctx.strokeStyle = 'rgba(220, 245, 255, 0.65)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, S - 8, S - 8);
 
-  for (const ax of [W * 0.25, W * 0.75]) {
-    ctx.fillStyle = 'rgba(14, 22, 36, 0.55)';
-    ctx.fillRect(ax - 11, 0, 22, H);
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 4;
   return tex;
 }
 
 /**
- * Builds sleek futuristic 2099 armored perimeter walls, angled cyber-buttresses with
- * integrated vertical light slits, chamfered bank-shot corners, recessed split-team LED
- * fascia, and translucent energy-barrier rink glass.
+ * Builds Concept B's sculpted rounded-trapezoid titanium & glowing glass goal pod,
+ * recessed cleanly into the rounded hockey-rink end boards!
  */
-export function buildArmoredIndoorWalls(
-  indoorWallsGroup: THREE.Group,
-  ledTex: THREE.CanvasTexture,
-  wallTex: WallPBRTextures,
+function buildSculptedGoalPod(
+  parent: THREE.Group,
+  endSign: -1 | 1,
+  silverMat: THREE.MeshStandardMaterial,
+  darkMat: THREE.MeshStandardMaterial,
+  energyTex: THREE.CanvasTexture,
 ): void {
-  const cellW = (PITCH_HALF_W * 2) / DECK_COLS;
-  const cellL = (PITCH_HALF_L * 2) / DECK_ROWS;
+  const pod = new THREE.Group();
+  const zFront = endSign * PITCH_HALF_L;
+  pod.position.set(0, 0, zFront);
+  if (endSign < 0) pod.rotation.y = Math.PI; // Local +Z extends outward behind the goal line
+  parent.add(pod);
 
-  const makeWallMat = (repeatX: number, emissiveHex: number): THREE.MeshStandardMaterial => {
-    const alb = wallTex.albedo.clone();
-    alb.repeat.set(repeatX, 1);
-    alb.needsUpdate = true;
-    const nrm = wallTex.normal.clone();
-    nrm.repeat.set(repeatX, 1);
-    nrm.needsUpdate = true;
-    const rgh = wallTex.roughness.clone();
-    rgh.repeat.set(repeatX, 1);
-    rgh.needsUpdate = true;
-    const emi = wallTex.emissive.clone();
-    emi.repeat.set(repeatX, 1);
-    emi.needsUpdate = true;
-    return new THREE.MeshStandardMaterial({
-      map: alb,
-      normalMap: nrm,
-      normalScale: new THREE.Vector2(1.15, 1.15),
-      roughnessMap: rgh,
-      roughness: 0.78,
-      metalness: 0.58,
-      emissiveMap: emi,
-      emissive: new THREE.Color(emissiveHex),
-      emissiveIntensity: 1.15,
-    });
-  };
+  const gw = GOAL_HALF_W; // 3.4m half-width
+  const gh = GOAL_HEIGHT; // 3.2m height
+  const gd = GOAL_DEPTH; // 2.8m depth
+  const accentHex = endSign < 0 ? 0xff7a82 : 0x7cd4ff;
 
-  const sideWallBlueMat = makeWallMat(DECK_ROWS * 0.5, 0x48c8ff);
-  const sideWallRedMat = makeWallMat(DECK_ROWS * 0.5, 0xff5268);
-  const endWallRedMat = makeWallMat((PITCH_HALF_W - GOAL_HALF_W) / cellW, 0xff5268);
-  const endWallBlueMat = makeWallMat((PITCH_HALF_W - GOAL_HALF_W) / cellW, 0x48c8ff);
-  const cornerRedMat = makeWallMat(0.8, 0xff5268);
-  const cornerBlueMat = makeWallMat(0.8, 0x48c8ff);
+  // 1. Sculpted beveled outer titanium portal arch (ExtrudeGeometry with real rounded corners & bevels!)
+  const outerShape = new THREE.Shape();
+  const oW = gw + 0.52;
+  const oH = gh + 0.48;
+  const rOut = 0.72;
+  outerShape.moveTo(-oW, 0);
+  outerShape.lineTo(-oW, oH - rOut);
+  outerShape.quadraticCurveTo(-oW, oH, -oW + rOut, oH);
+  outerShape.lineTo(oW - rOut, oH);
+  outerShape.quadraticCurveTo(oW, oH, oW, oH - rOut);
+  outerShape.lineTo(oW, 0);
+  outerShape.lineTo(gw, 0);
+  outerShape.lineTo(gw, gh - 0.35);
+  outerShape.quadraticCurveTo(gw, gh, gw - 0.35, gh);
+  outerShape.lineTo(-gw + 0.35, gh);
+  outerShape.quadraticCurveTo(-gw, gh, -gw, gh - 0.35);
+  outerShape.lineTo(-gw, 0);
+  outerShape.closePath();
 
-  const titaniumMat = new THREE.MeshStandardMaterial({
-    color: 0x161f2d,
-    metalness: 0.78,
-    roughness: 0.40,
+  const archGeo = new THREE.ExtrudeGeometry(outerShape, {
+    depth: 0.62,
+    bevelEnabled: true,
+    bevelThickness: 0.11,
+    bevelSize: 0.09,
+    bevelSegments: 3,
+    curveSegments: 14,
   });
-  const copingMat = new THREE.MeshStandardMaterial({
-    color: 0x263448,
-    metalness: 0.75,
-    roughness: 0.34,
+  const frontArch = new THREE.Mesh(archGeo, silverMat);
+  frontArch.position.z = -0.04;
+  frontArch.castShadow = true;
+  frontArch.receiveShadow = true;
+  pod.add(frontArch);
+
+  // Rear tapered matching titanium frame rib
+  const rearArch = new THREE.Mesh(archGeo, darkMat);
+  rearArch.scale.set(0.96, 0.90, 0.65);
+  rearArch.position.set(0, 0, gd - 0.38);
+  rearArch.castShadow = true;
+  pod.add(rearArch);
+
+  // 2. Sculpted outer side/roof structural ribs connecting front & rear frames
+  for (const sx of [-1, 1]) {
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, gd), silverMat);
+    topRail.position.set(sx * (gw + 0.14), gh + 0.10, gd * 0.5);
+    topRail.rotation.x = 0.11;
+    pod.add(topRail);
+
+    const botRail = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, gd + 0.1), darkMat);
+    botRail.position.set(sx * (gw + 0.16), 0.13, gd * 0.5);
+    pod.add(botRail);
+  }
+  const roofCenter = new THREE.Mesh(new THREE.BoxGeometry(gw * 2 + 0.4, 0.18, gd * 0.92), darkMat);
+  roofCenter.position.set(0, gh + 0.12, gd * 0.5);
+  roofCenter.rotation.x = 0.10;
+  pod.add(roofCenter);
+
+  // 3. Glowing frosted energy-glass side windows & rear containment wall (signature Concept B pod look!)
+  const energyMat = new THREE.MeshBasicMaterial({
+    map: energyTex,
+    color: accentHex,
+    transparent: true,
+    opacity: 0.52,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
   });
-  const kickCoveMat = new THREE.MeshStandardMaterial({
-    color: 0x1e2838,
-    metalness: 0.68,
-    roughness: 0.48,
+  const backWindow = new THREE.Mesh(new THREE.PlaneGeometry(gw * 1.9, gh * 0.86), energyMat);
+  backWindow.position.set(0, gh * 0.45, gd - 0.14);
+  pod.add(backWindow);
+
+  for (const sx of [-1, 1]) {
+    const sideWin = new THREE.Mesh(new THREE.PlaneGeometry(gd - 0.4, gh * 0.86), energyMat);
+    sideWin.rotation.y = Math.PI * 0.5;
+    sideWin.position.set(sx * (gw + 0.04), gh * 0.46, gd * 0.5);
+    pod.add(sideWin);
+  }
+
+  // Subtle recessed interior inner rim light (refined cool white-ice, NOT harsh neon!)
+  const rimMat = new THREE.MeshBasicMaterial({ color: accentHex, transparent: true, opacity: 0.85 });
+  const threshold = new THREE.Mesh(new THREE.BoxGeometry(gw * 2, 0.04, 0.12), rimMat);
+  threshold.position.set(0, 0.025, 0.04);
+  pod.add(threshold);
+
+  const topInnerGlow = new THREE.Mesh(new THREE.BoxGeometry(gw * 1.88, 0.05, 0.08), rimMat);
+  topInnerGlow.position.set(0, gh - 0.03, 0.08);
+  pod.add(topInnerGlow);
+}
+
+/**
+ * Builds Concept B's sleek Hockey-Style Rounded Titanium + Tempered Glass Rink Perimeter
+ * and sculpted armored goal pods!
+ */
+export function buildConceptBGlassRink(indoorWallsGroup: THREE.Group): void {
+  const dasherTex = createDasherTextures();
+  const dasherMat = new THREE.MeshStandardMaterial({
+    map: dasherTex.albedo,
+    roughnessMap: dasherTex.roughness,
+    roughness: 0.62,
+    metalness: 0.65,
     side: THREE.DoubleSide,
   });
-  const railBarMat = new THREE.MeshStandardMaterial({
-    color: 0x52657f,
-    metalness: 0.84,
+
+  const brushedSilverMat = new THREE.MeshStandardMaterial({
+    color: 0x8d99aa,
+    metalness: 0.82,
     roughness: 0.28,
+    side: THREE.DoubleSide,
   });
 
-  const barrierTex = createEnergyBarrierTexture();
-  const makeBarrierMat = (repX: number, tintHex: number) => {
-    const t = barrierTex.clone();
-    t.repeat.set(repX, 1);
-    t.needsUpdate = true;
-    return new THREE.MeshBasicMaterial({
-      map: t,
-      color: tintHex,
-      transparent: true,
-      opacity: 0.72,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-  };
-  const sideBarrierBlueMat = makeBarrierMat(7, 0x4cc8ff);
-  const sideBarrierRedMat = makeBarrierMat(7, 0xff5468);
-  const northBarrierMat = makeBarrierMat(8, 0xff5468);
+  const darkTitaniumMat = new THREE.MeshStandardMaterial({
+    color: 0x222b38,
+    metalness: 0.76,
+    roughness: 0.42,
+    side: THREE.DoubleSide,
+  });
 
-  const ledBlueMat = new THREE.MeshBasicMaterial({ map: ledTex, color: 0x4ed4ff });
-  const ledRedMat = new THREE.MeshBasicMaterial({ map: ledTex, color: 0xff4d64 });
-  const slitBlueMat = new THREE.MeshBasicMaterial({ color: 0x4ee0ff });
-  const slitRedMat = new THREE.MeshBasicMaterial({ color: 0xff5268 });
+  // Crystal-clear curved tempered hockey glass — catches real RoomEnvironment IBL specular reflections!
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xc2def4,
+    metalness: 0.28,
+    roughness: 0.06,
+    transparent: true,
+    opacity: 0.16,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
 
-  // --- 1. SIDEWALLS (split cleanly into North-Red & South-Blue arena halves!) ---
-  for (const side of [-1, 1]) {
-    const faceX = side * PITCH_HALF_W;
+  const glassEdgeMat = new THREE.MeshBasicMaterial({
+    color: 0xdcf0ff,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
 
-    for (const halfSign of [-1, 1]) {
-      const isNorth = halfSign < 0;
-      const halfZ = halfSign * (PITCH_HALF_L * 0.5);
-      const wall = new THREE.Mesh(
-        new THREE.BoxGeometry(0.75, WALL_HEIGHT, PITCH_HALF_L + 0.7),
-        isNorth ? sideWallRedMat : sideWallBlueMat,
-      );
-      wall.position.set(faceX + side * 0.375, WALL_HEIGHT * 0.5, halfZ);
-      wall.receiveShadow = true;
-      indoorWallsGroup.add(wall);
+  const coveLedMat = new THREE.MeshBasicMaterial({
+    color: 0xd6eeff,
+    transparent: true,
+    opacity: 0.88,
+    side: THREE.DoubleSide,
+  });
 
-      // Recessed scrolling LED fascia channel
-      const ledHalf = new THREE.Mesh(
-        new THREE.PlaneGeometry(PITCH_HALF_L - 0.15, 0.56),
-        isNorth ? ledRedMat : ledBlueMat,
-      );
-      ledHalf.position.set(faceX + side * 0.14, WALL_HEIGHT + 0.60, halfZ);
-      ledHalf.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
-      indoorWallsGroup.add(ledHalf);
+  const cornerR = 4.2;
+  const goalGapHalfW = GOAL_HALF_W + 0.45;
 
-      // Translucent futuristic energy-barrier shield rising above the fascia
-      const barrier = new THREE.Mesh(
-        new THREE.PlaneGeometry(PITCH_HALF_L - 0.2, 1.35),
-        isNorth ? sideBarrierRedMat : sideBarrierBlueMat,
-      );
-      barrier.position.set(faceX + side * 0.24, WALL_HEIGHT + 1.82, halfZ);
-      barrier.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
-      indoorWallsGroup.add(barrier);
-    }
+  // Profile for the sleek low hockey dasher wall (0.0m -> 1.04m)
+  const dasherProfile: [number, number][] = [
+    [-0.22, 0.0], // inward kick skirt toe flush on steel deck
+    [-0.08, 0.14], // curved kick bevel
+    [0.0, 0.28],
+    [0.02, 0.84], // sleek main dasher face
+    [0.09, 0.88], // recessed LED cove pocket
+    [0.09, 0.96],
+    [0.0, 1.00], // brushed titanium top sill lip
+    [0.44, 1.00], // top dasher ledge
+    [0.52, 0.92], // outer rear bevel
+    [0.56, 0.0], // outer rear wall down to service apron
+  ];
 
-    // Tight sleek beveled kick-cove along deck junction
-    const coveR = 0.42;
-    const cove = new THREE.Mesh(
-      new THREE.CylinderGeometry(
-        coveR,
-        coveR,
-        PITCH_HALF_L * 2 - 4.4,
-        10,
-        1,
-        true,
-        side > 0 ? 0 : -Math.PI / 2,
-        Math.PI / 2,
-      ),
-      kickCoveMat,
+  // Recessed soft white-ice architectural cove strip profile
+  const coveLedProfile: [number, number][] = [
+    [0.075, 0.885],
+    [0.075, 0.945],
+  ];
+
+  // Curved tempered hockey glass profile (1.02m -> 2.66m)
+  const glassProfile: [number, number][] = [
+    [0.14, 1.02],
+    [0.14, 2.66],
+  ];
+
+  // Subtle bright bevel edge along top & bottom of glass
+  const glassTopEdgeProfile: [number, number][] = [
+    [0.135, 2.58],
+    [0.135, 2.64],
+  ];
+
+  // Continuous brushed-silver top glass frame handrail (2.64m -> 2.76m)
+  const topRailProfile: [number, number][] = [
+    [0.07, 2.64],
+    [0.07, 2.75],
+    [0.21, 2.75],
+    [0.21, 2.64],
+    [0.07, 2.64],
+  ];
+
+  const stanchionTransforms: { x: number; z: number; rotY: number }[] = [];
+
+  for (const side of [-1, 1] as const) {
+    const path = buildRinkSidePath(side, PITCH_HALF_W, PITCH_HALF_L, cornerR, goalGapHalfW);
+
+    const dasherMesh = new THREE.Mesh(
+      buildSweptProfileGeometry(path, dasherProfile, false, 0.24),
+      dasherMat,
     );
-    cove.rotation.x = Math.PI / 2;
-    cove.position.set(faceX - side * coveR, coveR, 0);
-    cove.receiveShadow = true;
-    indoorWallsGroup.add(cove);
+    dasherMesh.receiveShadow = true;
+    dasherMesh.castShadow = true;
+    indoorWallsGroup.add(dasherMesh);
 
-    // Metallic kinetic rail + recessed LED housing frame + sleek upper titanium handrail
-    const kickRail = new THREE.Mesh(
-      new THREE.BoxGeometry(0.10, 0.10, PITCH_HALF_L * 2 - 4.6),
-      railBarMat,
+    const ledMesh = new THREE.Mesh(
+      buildSweptProfileGeometry(path, coveLedProfile, false, 0.2),
+      coveLedMat,
     );
-    kickRail.position.set(faceX - side * 0.04, 0.60, 0);
-    indoorWallsGroup.add(kickRail);
+    indoorWallsGroup.add(ledMesh);
 
-    const coping = new THREE.Mesh(
-      new THREE.BoxGeometry(0.96, 0.18, PITCH_HALF_L * 2 + 1.6),
-      copingMat,
+    const glassMesh = new THREE.Mesh(
+      buildSweptProfileGeometry(path, glassProfile, false, 0.2),
+      glassMat,
     );
-    coping.position.set(faceX + side * 0.44, WALL_HEIGHT + 0.09, 0);
-    indoorWallsGroup.add(coping);
+    glassMesh.renderOrder = 4;
+    indoorWallsGroup.add(glassMesh);
 
-    const housingBack = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.86, PITCH_HALF_L * 2 + 1.2),
-      titaniumMat,
+    const edgeMesh = new THREE.Mesh(
+      buildSweptProfileGeometry(path, glassTopEdgeProfile, false, 0.2),
+      glassEdgeMat,
     );
-    housingBack.position.set(faceX + side * 0.44, WALL_HEIGHT + 0.60, 0);
-    indoorWallsGroup.add(housingBack);
+    edgeMesh.renderOrder = 5;
+    indoorWallsGroup.add(edgeMesh);
 
-    const housingCap = new THREE.Mesh(
-      new THREE.BoxGeometry(0.84, 0.14, PITCH_HALF_L * 2 + 1.4),
-      copingMat,
+    const topRailMesh = new THREE.Mesh(
+      buildSweptProfileGeometry(path, topRailProfile, false, 0.2),
+      brushedSilverMat,
     );
-    housingCap.position.set(faceX + side * 0.42, WALL_HEIGHT + 1.08, 0);
-    indoorWallsGroup.add(housingCap);
+    indoorWallsGroup.add(topRailMesh);
 
-    const topRail = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, 0.10, PITCH_HALF_L * 2 + 0.8),
-      railBarMat,
-    );
-    topRail.position.set(faceX + side * 0.24, WALL_HEIGHT + 2.52, 0);
-    indoorWallsGroup.add(topRail);
-  }
-
-  // --- 2. SWEPT CYBER-BUTTRESS PYLONS WITH INTEGRATED VERTICAL LIGHT SLITS ---
-  const ribPositions: { x: number; z: number; rotY: number; isNorth: boolean; tallShield: boolean }[] = [];
-  for (const side of [-1, 1]) {
-    for (let r = 0; r <= DECK_ROWS; r++) {
-      const z = -PITCH_HALF_L + r * cellL;
-      if (Math.abs(z) < 1.5 || Math.abs(z) > PITCH_HALF_L - 2.3) continue;
-      ribPositions.push({
-        x: side * (PITCH_HALF_W + 0.05),
-        z,
-        rotY: side > 0 ? Math.PI : 0,
-        isNorth: z < 0,
-        tallShield: true,
+    // Place sleek brushed-aluminum glass stanchion posts evenly along the rounded rink curve!
+    const totalLen = path[path.length - 1].s;
+    const count = Math.max(10, Math.round(totalLen / 3.9));
+    for (let k = 1; k < count; k++) {
+      const targetS = (k / count) * totalLen;
+      // Interpolate along path by arc length
+      let p0 = path[0];
+      let p1 = path[1];
+      for (let i = 0; i < path.length - 1; i++) {
+        if (path[i + 1].s >= targetS) {
+          p0 = path[i];
+          p1 = path[i + 1];
+          break;
+        }
+      }
+      const segLen = Math.max(0.0001, p1.s - p0.s);
+      const frac = Math.max(0, Math.min(1, (targetS - p0.s) / segLen));
+      const px = p0.x + (p1.x - p0.x) * frac;
+      const pz = p0.z + (p1.z - p0.z) * frac;
+      const nx = p0.nx + (p1.nx - p0.nx) * frac;
+      const nz = p0.nz + (p1.nz - p0.nz) * frac;
+      const nl = Math.hypot(nx, nz) || 1;
+      const unx = nx / nl;
+      const unz = nz / nl;
+      // Skip right in front of the midfield warp portals (z ≈ 0)
+      if (Math.abs(pz) < 1.35 && Math.abs(px) > PITCH_HALF_W - 0.5) continue;
+      stanchionTransforms.push({
+        x: px + unx * 0.16,
+        z: pz + unz * 0.16,
+        rotY: Math.atan2(unx, unz),
       });
     }
   }
-  for (const endSign of [-1, 1]) {
-    for (let c = 1; c < DECK_COLS; c++) {
-      const x = -PITCH_HALF_W + c * cellW;
-      if (Math.abs(x) < GOAL_HALF_W + 0.6 || Math.abs(x) > PITCH_HALF_W - 2.3) continue;
-      ribPositions.push({
-        x,
-        z: endSign * (PITCH_HALF_L + 0.05),
-        rotY: endSign > 0 ? Math.PI / 2 : -Math.PI / 2,
-        isNorth: endSign < 0,
-        tallShield: endSign < 0,
-      });
-    }
-  }
 
-  const ribGeo = new THREE.BoxGeometry(0.28, WALL_HEIGHT + 0.06, 0.34);
-  const ribInst = new THREE.InstancedMesh(ribGeo, titaniumMat, ribPositions.length);
-  ribInst.castShadow = true;
-  ribInst.receiveShadow = true;
-
-  const shieldPylonGeo = new THREE.BoxGeometry(0.14, 1.44, 0.16);
-  const shieldPylons = ribPositions.filter((rp) => rp.tallShield);
-  const shieldPylonInst = new THREE.InstancedMesh(shieldPylonGeo, copingMat, shieldPylons.length);
+  // Instanced brushed-silver glass stanchion posts + dark foot-clamps
+  const postGeo = new THREE.BoxGeometry(0.11, 1.72, 0.16);
+  const postInst = new THREE.InstancedMesh(postGeo, brushedSilverMat, stanchionTransforms.length);
+  const footGeo = new THREE.BoxGeometry(0.20, 0.24, 0.28);
+  const footInst = new THREE.InstancedMesh(footGeo, darkTitaniumMat, stanchionTransforms.length);
 
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -600,457 +704,299 @@ export function buildArmoredIndoorWalls(
   const pos = new THREE.Vector3();
   const yAxis = new THREE.Vector3(0, 1, 0);
 
-  ribPositions.forEach((rp, i) => {
-    const hScale = !rp.tallShield && rp.z > PITCH_HALF_L - 0.5 ? 0.46 : 1.0;
-    pos.set(rp.x, (WALL_HEIGHT * hScale) * 0.5, rp.z);
-    q.setFromAxisAngle(yAxis, rp.rotY);
-    sc.set(1, hScale, 1);
+  stanchionTransforms.forEach((st, i) => {
+    q.setFromAxisAngle(yAxis, st.rotY);
+    pos.set(st.x, 1.86, st.z);
     m4.compose(pos, q, sc);
-    ribInst.setMatrixAt(i, m4);
+    postInst.setMatrixAt(i, m4);
 
-    // Sleek glowing vertical LED slit inlaid on the inner face of each full-height buttress!
-    if (hScale > 0.8) {
-      const slit = new THREE.Mesh(
-        new THREE.BoxGeometry(0.05, 1.65, 0.06),
-        rp.isNorth ? slitRedMat : slitBlueMat,
-      );
-      const inX = Math.abs(rp.x) >= PITCH_HALF_W - 0.2 ? -Math.sign(rp.x) * 0.15 : 0;
-      const inZ = Math.abs(rp.z) >= PITCH_HALF_L - 0.2 ? -Math.sign(rp.z) * 0.15 : 0;
-      slit.position.set(rp.x + inX, 1.65, rp.z + inZ);
-      indoorWallsGroup.add(slit);
-    }
-  });
-  ribInst.instanceMatrix.needsUpdate = true;
-  indoorWallsGroup.add(ribInst);
-
-  sc.set(1, 1, 1);
-  shieldPylons.forEach((rp, i) => {
-    const outX = Math.abs(rp.x) >= PITCH_HALF_W - 0.2 ? Math.sign(rp.x) * 0.20 : 0;
-    const outZ = Math.abs(rp.z) >= PITCH_HALF_L - 0.2 ? Math.sign(rp.z) * 0.20 : 0;
-    pos.set(rp.x + outX, WALL_HEIGHT + 1.82, rp.z + outZ);
-    q.setFromAxisAngle(yAxis, rp.rotY);
+    pos.set(st.x, 1.06, st.z);
     m4.compose(pos, q, sc);
-    shieldPylonInst.setMatrixAt(i, m4);
+    footInst.setMatrixAt(i, m4);
   });
-  shieldPylonInst.instanceMatrix.needsUpdate = true;
-  indoorWallsGroup.add(shieldPylonInst);
+  postInst.instanceMatrix.needsUpdate = true;
+  footInst.instanceMatrix.needsUpdate = true;
+  indoorWallsGroup.add(postInst);
+  indoorWallsGroup.add(footInst);
 
-  // --- 3. 45-DEGREE FUTURISTIC BANK-SHOT CORNER BULKHEADS (matches physics bevel 2.35m) ---
-  const bevelLen = 2.35 * Math.SQRT2 + 0.25;
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      const isNorth = sz < 0;
-      const cH = isNorth ? WALL_HEIGHT : 1.45;
-      const cx = sx * (PITCH_HALF_W - 2.35 * 0.5);
-      const cz = sz * (PITCH_HALF_L - 2.35 * 0.5);
-      const rotY = Math.atan2(-sx, -sz);
-
-      const cornerSlab = new THREE.Mesh(
-        new THREE.BoxGeometry(bevelLen, cH, 0.72),
-        isNorth ? cornerRedMat : cornerBlueMat,
-      );
-      cornerSlab.position.set(cx + sx * 0.26, cH * 0.5, cz + sz * 0.26);
-      cornerSlab.rotation.y = rotY;
-      cornerSlab.receiveShadow = true;
-      indoorWallsGroup.add(cornerSlab);
-
-      const cornerCap = new THREE.Mesh(
-        new THREE.BoxGeometry(bevelLen + 0.16, 0.18, 0.88),
-        copingMat,
-      );
-      cornerCap.position.set(cx + sx * 0.26, cH + 0.09, cz + sz * 0.26);
-      cornerCap.rotation.y = rotY;
-      indoorWallsGroup.add(cornerCap);
-
-      // Glowing cyber-chevron trim strip across corner bounce plate
-      const cornerGlow = new THREE.Mesh(
-        new THREE.BoxGeometry(bevelLen - 0.5, 0.06, 0.06),
-        isNorth ? slitRedMat : slitBlueMat,
-      );
-      cornerGlow.position.set(cx - sx * 0.02, cH * 0.65, cz - sz * 0.02);
-      cornerGlow.rotation.y = rotY;
-      indoorWallsGroup.add(cornerGlow);
-    }
-  }
-
-  // --- 4. ENDWALLS & ARMORED SCI-FI GOAL RECESSES ---
-  const sideSegW = PITCH_HALF_W - GOAL_HALF_W;
-  for (const endSign of [-1, 1]) {
-    const faceZ = endSign * PITCH_HALF_L;
-    const isNorth = endSign < 0;
-    const endH = isNorth ? WALL_HEIGHT : 1.35; // Keep near South wall low so broadcast camera stays 100% clear!
-
-    for (const sx of [-1, 1]) {
-      const segX = sx * (GOAL_HALF_W + sideSegW * 0.5 + 0.15);
-      const seg = new THREE.Mesh(
-        new THREE.BoxGeometry(sideSegW + 0.5, endH, 0.75),
-        isNorth ? endWallRedMat : endWallBlueMat,
-      );
-      seg.position.set(segX, endH * 0.5, faceZ + endSign * 0.375);
-      seg.receiveShadow = true;
-      indoorWallsGroup.add(seg);
-
-      const cap = new THREE.Mesh(
-        new THREE.BoxGeometry(sideSegW + 0.6, 0.18, 0.92),
-        copingMat,
-      );
-      cap.position.set(segX, endH + 0.09, faceZ + endSign * 0.40);
-      indoorWallsGroup.add(cap);
-    }
-
-    if (isNorth) {
-      const endHousing = new THREE.Mesh(
-        new THREE.BoxGeometry(PITCH_HALF_W * 2 + 1.2, 0.86, 0.55),
-        titaniumMat,
-      );
-      endHousing.position.set(0, WALL_HEIGHT + 0.60, faceZ - 0.44);
-      indoorWallsGroup.add(endHousing);
-
-      const endCap = new THREE.Mesh(
-        new THREE.BoxGeometry(PITCH_HALF_W * 2 + 1.4, 0.14, 0.84),
-        copingMat,
-      );
-      endCap.position.set(0, WALL_HEIGHT + 1.08, faceZ - 0.42);
-      indoorWallsGroup.add(endCap);
-
-      const endLed = new THREE.Mesh(new THREE.PlaneGeometry(PITCH_HALF_W * 2 - 0.6, 0.56), ledRedMat);
-      endLed.position.set(0, WALL_HEIGHT + 0.60, faceZ - 0.14);
-      indoorWallsGroup.add(endLed);
-
-      const endBarrier = new THREE.Mesh(new THREE.PlaneGeometry(PITCH_HALF_W * 2, 1.35), northBarrierMat);
-      endBarrier.position.set(0, WALL_HEIGHT + 1.82, faceZ - 0.24);
-      indoorWallsGroup.add(endBarrier);
-
-      const endRail = new THREE.Mesh(
-        new THREE.BoxGeometry(PITCH_HALF_W * 2 + 0.8, 0.10, 0.14),
-        railBarMat,
-      );
-      endRail.position.set(0, WALL_HEIGHT + 2.52, faceZ - 0.24);
-      indoorWallsGroup.add(endRail);
-    } else {
-      const lowLed = new THREE.Mesh(new THREE.PlaneGeometry(PITCH_HALF_W * 2 - 1.2, 0.20), ledBlueMat);
-      lowLed.position.set(0, endH - 0.16, faceZ - 0.02);
-      lowLed.rotation.y = Math.PI;
-      indoorWallsGroup.add(lowLed);
-    }
-
-    // Sci-Fi Armored Goal Recess
-    const frameColor = isNorth ? 0xff455a : 0x3dc4ff;
-    const goalFrameMat = new THREE.MeshStandardMaterial({
-      color: 0x151e2c,
-      metalness: 0.82,
-      roughness: 0.30,
-    });
-    const glowStripMat = new THREE.MeshBasicMaterial({ color: frameColor });
-
-    const crossbar = new THREE.Mesh(
-      new THREE.BoxGeometry(GOAL_HALF_W * 2 + 0.9, 0.42, 0.78),
-      goalFrameMat,
-    );
-    crossbar.position.set(0, GOAL_HEIGHT + 0.14, faceZ + endSign * 0.36);
-    indoorWallsGroup.add(crossbar);
-
-    const crossbarGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(GOAL_HALF_W * 2 + 0.2, 0.07, 0.12),
-      glowStripMat,
-    );
-    crossbarGlow.position.set(0, GOAL_HEIGHT - 0.04, faceZ + endSign * 0.02);
-    indoorWallsGroup.add(crossbarGlow);
-
-    const strip = new THREE.Mesh(new THREE.BoxGeometry(GOAL_HALF_W * 2, 0.05, 0.16), glowStripMat);
-    strip.position.set(0, 0.03, faceZ + endSign * 0.04);
-    indoorWallsGroup.add(strip);
-
-    const back = new THREE.Mesh(
-      new THREE.BoxGeometry(GOAL_HALF_W * 2 + 0.4, GOAL_HEIGHT + 0.3, 0.40),
-      titaniumMat,
-    );
-    back.position.set(0, GOAL_HEIGHT * 0.5, endSign * (PITCH_HALF_L + GOAL_DEPTH));
-    indoorWallsGroup.add(back);
-
-    for (const sx of [-1, 1]) {
-      const post = new THREE.Mesh(
-        new THREE.BoxGeometry(0.42, GOAL_HEIGHT + 0.3, GOAL_DEPTH + 0.4),
-        goalFrameMat,
-      );
-      post.position.set(sx * (GOAL_HALF_W + 0.21), GOAL_HEIGHT * 0.5, endSign * (PITCH_HALF_L + GOAL_DEPTH * 0.5));
-      indoorWallsGroup.add(post);
-
-      const jambLed = new THREE.Mesh(new THREE.BoxGeometry(0.06, GOAL_HEIGHT - 0.16, 0.09), glowStripMat);
-      jambLed.position.set(sx * GOAL_HALF_W, GOAL_HEIGHT * 0.5, faceZ + endSign * 0.04);
-      indoorWallsGroup.add(jambLed);
-    }
-  }
+  // Sculpted Futuristic Armored Goal Pods recessed at both North & South ends!
+  const energyTex = createGoalPodEnergyTexture();
+  buildSculptedGoalPod(indoorWallsGroup, -1, brushedSilverMat, darkTitaniumMat, energyTex);
+  buildSculptedGoalPod(indoorWallsGroup, 1, brushedSilverMat, darkTitaniumMat, energyTex);
 }
 
 /**
- * Builds the futuristic 2099 Neo-Coliseum surround: stepped titanium spectator tiers with
- * glowing architectural rim lights, swept-forward blade floodlight pylons with plasma lamp
- * bars, and a glowing holographic North arena arch! Visible in BOTH Indoor Walls & Open Pitch.
+ * Builds Concept B's iconic 360-degree Smooth Rounded Oval Pro-League Stadium:
+ * - Dark outer concourse apron surrounding the rink
+ * - Seamless 360-degree curved lower & upper seating tiers (zero corner gaps!)
+ * - Sculpted satin-pearl sweeping stadium structural arch ribs curving up into the dome
+ * - 3 floating circular overhead stadium light halo rings
  */
 export function buildStadiumBowlAndGantries(parentGroup: THREE.Group): void {
-  const bowlGroup = new THREE.Group();
-  parentGroup.add(bowlGroup);
+  const stadiumGroup = new THREE.Group();
+  parentGroup.add(stadiumGroup);
 
-  const crowdTex = createFuturisticStandsTexture();
-  const makeCrowdMat = (repX: number): THREE.MeshStandardMaterial => {
-    const t = crowdTex.clone();
-    t.repeat.set(repX, 1);
-    t.needsUpdate = true;
-    return new THREE.MeshStandardMaterial({
-      map: t,
-      roughness: 0.88,
-      metalness: 0.20,
-    });
+  const crowdTex = createPhotorealBowlTexture();
+  const lowerBowlMat = new THREE.MeshStandardMaterial({
+    map: crowdTex,
+    roughness: 0.90,
+    metalness: 0.10,
+    side: THREE.DoubleSide,
+  });
+
+  const upperCrowdTex = crowdTex.clone();
+  upperCrowdTex.repeat.set(1.3, 1);
+  upperCrowdTex.needsUpdate = true;
+  const upperBowlMat = new THREE.MeshStandardMaterial({
+    map: upperCrowdTex,
+    roughness: 0.92,
+    metalness: 0.08,
+    side: THREE.DoubleSide,
+  });
+
+  // Concept B's signature architectural palette: satin pearl-titanium ribs + deep slate concrete shell
+  const archShellMat = new THREE.MeshStandardMaterial({
+    color: 0x96a3b5,
+    metalness: 0.64,
+    roughness: 0.30,
+  });
+  const archCoreMat = new THREE.MeshStandardMaterial({
+    color: 0x1a222e,
+    metalness: 0.72,
+    roughness: 0.46,
+  });
+  const fasciaMat = new THREE.MeshStandardMaterial({
+    color: 0x455163,
+    metalness: 0.58,
+    roughness: 0.42,
+    side: THREE.DoubleSide,
+  });
+  const concourseMat = new THREE.MeshStandardMaterial({
+    color: 0x151c26,
+    metalness: 0.55,
+    roughness: 0.62,
+    side: THREE.DoubleSide,
+  });
+  const domeRoofMat = new THREE.MeshStandardMaterial({
+    color: 0x141b25,
+    metalness: 0.50,
+    roughness: 0.72,
+    side: THREE.DoubleSide,
+  });
+  const softLightRingMat = new THREE.MeshBasicMaterial({
+    color: 0xe6f3ff,
+  });
+  const softFasciaGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xb8d8f5,
+    transparent: true,
+    opacity: 0.38,
+    side: THREE.DoubleSide,
+  });
+
+  // --- 1. CONTINUOUS 360-DEGREE SMOOTH ROUNDED OVAL BOWL (ZERO CORNER SEAMS!) ---
+  const ovalPath = buildClosedOvalPath(PITCH_HALF_W + 4.8, PITCH_HALF_L + 5.2, 10.5, 16);
+
+  // Outer dark service apron deck smoothly bridging pitch apron to lower bowl wall
+  const apronProfile: [number, number][] = [
+    [-4.8, -0.02],
+    [0.0, -0.02],
+    [0.2, 2.2], // low retaining concourse wall
+    [1.6, 2.35],
+  ];
+  const apronMesh = new THREE.Mesh(
+    buildSweptProfileGeometry(ovalPath, apronProfile, true, 0.05),
+    concourseMat,
+  );
+  apronMesh.receiveShadow = true;
+  stadiumGroup.add(apronMesh);
+
+  // Tier 1 continuous curved seating bowl (y: 2.3m -> 9.6m, raked smoothly outward)
+  const tier1Profile: [number, number][] = [
+    [1.4, 2.3],
+    [10.2, 9.5],
+  ];
+  const tier1Mesh = new THREE.Mesh(
+    buildSweptProfileGeometry(ovalPath, tier1Profile, true, 0.065),
+    lowerBowlMat,
+  );
+  stadiumGroup.add(tier1Mesh);
+
+  // Sleek curved mid-bowl satin-silver concourse balcony fascia (y: 9.4m -> 11.4m)
+  const fasciaProfile: [number, number][] = [
+    [9.4, 9.4],
+    [9.0, 10.2],
+    [9.2, 11.2],
+    [11.4, 11.4],
+  ];
+  const fasciaMesh = new THREE.Mesh(
+    buildSweptProfileGeometry(ovalPath, fasciaProfile, true, 0.06),
+    fasciaMat,
+  );
+  stadiumGroup.add(fasciaMesh);
+
+  // Subtle architectural cool-white under-balcony cove strip
+  const fasciaGlowProfile: [number, number][] = [
+    [9.15, 9.65],
+    [9.05, 9.88],
+  ];
+  const fasciaGlow = new THREE.Mesh(
+    buildSweptProfileGeometry(ovalPath, fasciaGlowProfile, true, 0.05),
+    softFasciaGlowMat,
+  );
+  stadiumGroup.add(fasciaGlow);
+
+  // Tier 2 upper curved seating bowl (y: 11.4m -> 19.6m)
+  const tier2Profile: [number, number][] = [
+    [11.2, 11.4],
+    [20.2, 19.4],
+  ];
+  const tier2Mesh = new THREE.Mesh(
+    buildSweptProfileGeometry(ovalPath, tier2Profile, true, 0.055),
+    upperBowlMat,
+  );
+  stadiumGroup.add(tier2Mesh);
+
+  // Upper structural stadium ring roof skirt curving inward overhead (y: 19.4m -> 26.0m)
+  const roofSkirtProfile: [number, number][] = [
+    [20.2, 19.4],
+    [20.8, 22.8],
+    [13.5, 27.5],
+  ];
+  const roofSkirt = new THREE.Mesh(
+    buildSweptProfileGeometry(ovalPath, roofSkirtProfile, true, 0.04),
+    domeRoofMat,
+  );
+  stadiumGroup.add(roofSkirt);
+
+  // --- 2. ICONIC SWEEPING SCULPTED PEARL-SILVER ARCH RIBS (Concept B's hero silhouette!) ---
+  const addCurvedArch = (points: THREE.Vector3[], radiusOuter: number, closed = false) => {
+    const curve = new THREE.CatmullRomCurve3(points, closed, 'catmullrom', 0.45);
+    const outerTube = new THREE.Mesh(
+      new THREE.TubeGeometry(curve, closed ? 72 : 44, radiusOuter, 12, closed),
+      archShellMat,
+    );
+    stadiumGroup.add(outerTube);
+
+    // Recessed darker inner rib core for rich architectural two-tone bevel depth!
+    const innerPts = points.map((pt) => new THREE.Vector3(pt.x * 0.975, pt.y * 0.985, pt.z * 0.975));
+    const innerCurve = new THREE.CatmullRomCurve3(innerPts, closed, 'catmullrom', 0.45);
+    const innerTube = new THREE.Mesh(
+      new THREE.TubeGeometry(innerCurve, closed ? 72 : 44, radiusOuter * 0.56, 10, closed),
+      archCoreMat,
+    );
+    stadiumGroup.add(innerTube);
   };
 
-  const titaniumDeckMat = new THREE.MeshStandardMaterial({
-    color: 0x111926,
-    roughness: 0.65,
-    metalness: 0.55,
-  });
-  const bladeMat = new THREE.MeshStandardMaterial({
-    color: 0x192434,
-    metalness: 0.80,
-    roughness: 0.34,
-  });
-  const accentBlueMat = new THREE.MeshBasicMaterial({
-    color: 0x3ec8ff,
-    transparent: true,
-    opacity: 0.72,
-  });
-  const accentRedMat = new THREE.MeshBasicMaterial({
-    color: 0xff4860,
-    transparent: true,
-    opacity: 0.70,
-  });
-  const plasmaLampMat = new THREE.MeshBasicMaterial({ color: 0xe8f6ff });
-  const sideCrowdMat = makeCrowdMat(5);
-  const northCrowdMat = makeCrowdMat(3.5);
-
-  // --- 1. TIERED NEO-COLISEUM STANDS (West -X & East +X) ---
-  for (const side of [-1, 1]) {
-    const startX = side * (PITCH_HALF_W + 2.5);
-
-    const lowerWall = new THREE.Mesh(
-      new THREE.BoxGeometry(1.4, 3.6, PITCH_HALF_L * 2 + 12),
-      titaniumDeckMat,
+  // A. 4 Massive Sweeping Transverse Dome Arches visibly hugging the front face of both seating tiers!
+  const archZs = [-16.5, -5.5, 5.5, 16.5];
+  for (const az of archZs) {
+    const edgeX = PITCH_HALF_W + 5.2; // rises cleanly from the outer concourse retaining wall
+    const midX = PITCH_HALF_W + 13.4; // hugs right along the front of the mid-bowl balcony fascia
+    const upperX = PITCH_HALF_W + 19.6; // hugs the upper bowl rim
+    const topX = PITCH_HALF_W + 9.5;
+    addCurvedArch(
+      [
+        new THREE.Vector3(-edgeX, 1.8, az),
+        new THREE.Vector3(-midX, 10.2, az),
+        new THREE.Vector3(-upperX, 19.2, az),
+        new THREE.Vector3(-topX, 24.8, az),
+        new THREE.Vector3(0, 27.6, az),
+        new THREE.Vector3(topX, 24.8, az),
+        new THREE.Vector3(upperX, 19.2, az),
+        new THREE.Vector3(midX, 10.2, az),
+        new THREE.Vector3(edgeX, 1.8, az),
+      ],
+      0.86,
+      false,
     );
-    lowerWall.position.set(startX, 1.8, -2.0);
-    bowlGroup.add(lowerWall);
-
-    // Tier 1 angled raked seating deck
-    const tier1 = new THREE.Mesh(
-      new THREE.PlaneGeometry(PITCH_HALF_L * 2 + 12, 9.5),
-      sideCrowdMat,
-    );
-    tier1.position.set(startX + side * 4.4, 6.2, -2.0);
-    tier1.rotation.order = 'YXZ';
-    tier1.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
-    tier1.rotation.x = -0.78;
-    bowlGroup.add(tier1);
-
-    // Mid-deck cantilevered futuristic skybox fascia with dual neon trim rails!
-    const balcony = new THREE.Mesh(
-      new THREE.BoxGeometry(2.2, 1.35, PITCH_HALF_L * 2 + 14),
-      titaniumDeckMat,
-    );
-    balcony.position.set(startX + side * 8.6, 10.1, -2.0);
-    bowlGroup.add(balcony);
-
-    for (const halfSign of [-1, 1]) {
-      const mat = halfSign < 0 ? accentRedMat : accentBlueMat;
-      const stripTop = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, PITCH_HALF_L + 5.2), mat);
-      stripTop.position.set(startX + side * 7.45, 10.55, halfSign * (PITCH_HALF_L * 0.5 + 1.5) - 1.5);
-      bowlGroup.add(stripTop);
-
-      const stripBot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, PITCH_HALF_L + 5.2), mat);
-      stripBot.position.set(startX + side * 7.45, 9.62, halfSign * (PITCH_HALF_L * 0.5 + 1.5) - 1.5);
-      bowlGroup.add(stripBot);
-    }
-
-    // Tier 2 upper bowl fading cleanly into the stadium atmosphere
-    const tier2 = new THREE.Mesh(
-      new THREE.PlaneGeometry(PITCH_HALF_L * 2 + 16, 11.5),
-      sideCrowdMat,
-    );
-    tier2.position.set(startX + side * 12.8, 14.3, -2.0);
-    tier2.rotation.order = 'YXZ';
-    tier2.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
-    tier2.rotation.x = -0.82;
-    bowlGroup.add(tier2);
   }
 
-  // --- 2. NORTH END GRANDSTAND + FUTURISTIC SKY-ARCH BACKDROP (behind Red goal -Z!) ---
-  const northStartZ = -(PITCH_HALF_L + 3.8);
-  const northWall = new THREE.Mesh(
-    new THREE.BoxGeometry(PITCH_HALF_W * 2 + 18, 3.8, 1.6),
-    titaniumDeckMat,
-  );
-  northWall.position.set(0, 1.9, northStartZ);
-  bowlGroup.add(northWall);
+  // B. 2 Iconic Sculpted End-Zone Oval Portal Loops framing the North (-Z) and South (+Z) bowls!
+  for (const endSign of [-1, 1]) {
+    const zLow = endSign * (PITCH_HALF_L + 5.8);
+    const zMid = endSign * (PITCH_HALF_L + 13.8);
+    const zHigh = endSign * (PITCH_HALF_L + 20.5);
+    addCurvedArch(
+      [
+        new THREE.Vector3(-12.5, 2.0, zLow),
+        new THREE.Vector3(-16.5, 10.4, zMid),
+        new THREE.Vector3(-12.0, 19.4, zHigh),
+        new THREE.Vector3(0, 24.8, zMid + endSign * 4.5),
+        new THREE.Vector3(12.0, 19.4, zHigh),
+        new THREE.Vector3(16.5, 10.4, zMid),
+        new THREE.Vector3(12.5, 2.0, zLow),
+      ],
+      0.95,
+      false,
+    );
+  }
 
-  const northTier1 = new THREE.Mesh(
-    new THREE.PlaneGeometry(PITCH_HALF_W * 2 + 18, 10.0),
-    northCrowdMat,
-  );
-  northTier1.position.set(0, 6.6, northStartZ - 4.6);
-  northTier1.rotation.x = -0.78;
-  bowlGroup.add(northTier1);
+  // --- 3. THREE FLOATING CIRCULAR OVERHEAD STADIUM LIGHT HALO RINGS (Concept B signature!) ---
+  const ringSpecs: { z: number; radius: number; y: number }[] = [
+    { z: 0, radius: 7.4, y: 23.2 },
+    { z: -13.5, radius: 5.2, y: 22.4 },
+    { z: 13.5, radius: 5.2, y: 22.4 },
+  ];
+  for (const rs of ringSpecs) {
+    const g = new THREE.Group();
+    g.position.set(0, rs.y, rs.z);
 
-  const northBalcony = new THREE.Mesh(
-    new THREE.BoxGeometry(PITCH_HALF_W * 2 + 22, 1.45, 2.2),
-    titaniumDeckMat,
-  );
-  northBalcony.position.set(0, 10.6, northStartZ - 8.8);
-  bowlGroup.add(northBalcony);
+    // Outer satin titanium structural ring
+    const chassis = new THREE.Mesh(
+      new THREE.TorusGeometry(rs.radius, 0.36, 12, 48),
+      archShellMat,
+    );
+    chassis.rotation.x = Math.PI * 0.5;
+    g.add(chassis);
 
-  const northStrip1 = new THREE.Mesh(new THREE.BoxGeometry(PITCH_HALF_W * 2 + 16, 0.14, 0.14), accentRedMat);
-  northStrip1.position.set(0, 11.05, northStartZ - 7.65);
-  bowlGroup.add(northStrip1);
+    // Glowing cool-white inner stadium light diffuser ring facing down onto the pitch
+    const lightTube = new THREE.Mesh(
+      new THREE.TorusGeometry(rs.radius - 0.12, 0.14, 10, 48),
+      softLightRingMat,
+    );
+    lightTube.rotation.x = Math.PI * 0.5;
+    lightTube.position.y = -0.26;
+    g.add(lightTube);
 
-  const northStrip2 = new THREE.Mesh(new THREE.BoxGeometry(PITCH_HALF_W * 2 + 16, 0.08, 0.14), accentBlueMat);
-  northStrip2.position.set(0, 10.15, northStartZ - 7.65);
-  bowlGroup.add(northStrip2);
-
-  const northTier2 = new THREE.Mesh(
-    new THREE.PlaneGeometry(PITCH_HALF_W * 2 + 24, 11.5),
-    northCrowdMat,
-  );
-  northTier2.position.set(0, 14.8, northStartZ - 13.0);
-  northTier2.rotation.x = -0.82;
-  bowlGroup.add(northTier2);
-
-  // Sweeping futuristic coliseum sky-arch framing the North end
-  const archSpan = PITCH_HALF_W * 2 + 10;
-  const archBeam = new THREE.Mesh(new THREE.BoxGeometry(archSpan, 0.85, 1.4), bladeMat);
-  archBeam.position.set(0, 19.6, northStartZ - 8.2);
-  bowlGroup.add(archBeam);
-
-  const archGlow = new THREE.Mesh(new THREE.BoxGeometry(archSpan - 4, 0.14, 0.18), accentBlueMat);
-  archGlow.position.set(0, 19.12, northStartZ - 7.45);
-  bowlGroup.add(archGlow);
-
-  // --- 3. 6 SWEPT-BLADE FUTURISTIC FLOODLIGHT PYLONS (sleek sci-fi masts!) ---
-  const towerZs = [-15.5, 0.0, 15.5];
-  for (const side of [-1, 1]) {
-    for (const tz of towerZs) {
-      const pylon = new THREE.Group();
-      const baseX = side * (PITCH_HALF_W + 6.8);
-      pylon.position.set(baseX, 0, tz);
-      const isNorth = tz < 0;
-
-      // Sleek tapered swept-inward titanium blade mast
-      const mast = new THREE.Mesh(new THREE.BoxGeometry(0.65, 19.2, 1.35), bladeMat);
-      mast.position.set(-side * 1.1, 9.6, 0);
-      mast.rotation.z = side * 0.14;
-      pylon.add(mast);
-
-      // Glowing vertical accent blade edge facing the arena!
-      const mastAccent = new THREE.Mesh(
-        new THREE.BoxGeometry(0.10, 14.5, 0.16),
-        isNorth ? accentRedMat : accentBlueMat,
-      );
-      mastAccent.position.set(-side * 1.45, 9.8, 0);
-      mastAccent.rotation.z = side * 0.14;
-      pylon.add(mastAccent);
-
-      // Sleek cantilevered aero-wing floodlight canopy leaning over the pitch
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.42, 2.2), bladeMat);
-      wing.position.set(-side * 4.5, 18.7, 0);
-      wing.rotation.z = side * 0.20;
-      pylon.add(wing);
-
-      // Continuous razor-sharp plasma floodlight bar aimed onto the steel deck
-      const lampBar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 3.6), plasmaLampMat);
-      lampBar.position.set(-side * 6.4, 18.0, 0);
-      lampBar.rotation.z = side * 0.55;
-      pylon.add(lampBar);
-
-      const lampRim = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, 0.10, 3.9),
-        isNorth ? accentRedMat : accentBlueMat,
-      );
-      lampRim.position.set(-side * 6.55, 17.85, 0);
-      lampRim.rotation.z = side * 0.55;
-      pylon.add(lampRim);
-
-      bowlGroup.add(pylon);
-    }
+    stadiumGroup.add(g);
   }
 }
 
 /**
- * Sleek futuristic low armored touchline curbs + glowing cyber corner bollards for Open Pitch.
+ * Sleek rounded low armored touchline curbs for Open Pitch mode (matching Concept B's refined titanium finish).
  */
 export function buildArmoredOpenCurbs(openPitchGroup: THREE.Group): void {
   const curbMat = new THREE.MeshStandardMaterial({
-    color: 0x182230,
-    metalness: 0.78,
+    color: 0x263140,
+    metalness: 0.72,
     roughness: 0.42,
+    side: THREE.DoubleSide,
   });
-  const clampMat = new THREE.MeshStandardMaterial({
-    color: 0x2b394e,
-    metalness: 0.80,
-    roughness: 0.34,
+  const trimMat = new THREE.MeshBasicMaterial({
+    color: 0xcbe6ff,
+    transparent: true,
+    opacity: 0.55,
+    side: THREE.DoubleSide,
   });
-  const railRedMat = new THREE.MeshBasicMaterial({ color: 0xff4860, transparent: true, opacity: 0.72 });
-  const railBlueMat = new THREE.MeshBasicMaterial({ color: 0x3ec8ff, transparent: true, opacity: 0.72 });
 
-  for (const side of [-1, 1]) {
-    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.16, PITCH_HALF_L * 2 + 0.8), curbMat);
-    curb.position.set(side * (PITCH_HALF_W + 0.23), 0.08, 0);
+  const curbProfile: [number, number][] = [
+    [-0.12, 0.0],
+    [0.0, 0.14],
+    [0.32, 0.14],
+    [0.42, 0.0],
+  ];
+  const trimProfile: [number, number][] = [
+    [0.02, 0.155],
+    [0.08, 0.155],
+  ];
+
+  for (const side of [-1, 1] as const) {
+    const path = buildRinkSidePath(side, PITCH_HALF_W, PITCH_HALF_L, 4.2, GOAL_HALF_W + 0.35);
+    const curb = new THREE.Mesh(buildSweptProfileGeometry(path, curbProfile, false, 0.2), curbMat);
     curb.receiveShadow = true;
     openPitchGroup.add(curb);
 
-    for (const halfSign of [-1, 1]) {
-      const rail = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.04, PITCH_HALF_L - 0.15),
-        halfSign < 0 ? railRedMat : railBlueMat,
-      );
-      rail.position.set(side * (PITCH_HALF_W + 0.04), 0.17, halfSign * (PITCH_HALF_L * 0.5));
-      openPitchGroup.add(rail);
-    }
-
-    const cellL = (PITCH_HALF_L * 2) / DECK_ROWS;
-    for (let r = 0; r <= DECK_ROWS; r++) {
-      const z = -PITCH_HALF_L + r * cellL;
-      if (Math.abs(z) < 1.3) continue;
-      const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.22, 0.32), clampMat);
-      clamp.position.set(side * (PITCH_HALF_W + 0.26), 0.11, z);
-      openPitchGroup.add(clamp);
-    }
-  }
-
-  const sideSegW = PITCH_HALF_W - GOAL_HALF_W;
-  for (const endSign of [-1, 1]) {
-    const isNorth = endSign < 0;
-    for (const sx of [-1, 1]) {
-      const endCurb = new THREE.Mesh(new THREE.BoxGeometry(sideSegW + 0.46, 0.16, 0.46), curbMat);
-      endCurb.position.set(sx * (GOAL_HALF_W + sideSegW * 0.5 + 0.23), 0.08, endSign * (PITCH_HALF_L + 0.23));
-      endCurb.receiveShadow = true;
-      openPitchGroup.add(endCurb);
-
-      const endGlow = new THREE.Mesh(
-        new THREE.BoxGeometry(sideSegW - 0.2, 0.04, 0.06),
-        isNorth ? railRedMat : railBlueMat,
-      );
-      endGlow.position.set(sx * (GOAL_HALF_W + sideSegW * 0.5), 0.17, endSign * (PITCH_HALF_L + 0.04));
-      openPitchGroup.add(endGlow);
-
-      // Sleek cyber corner bollard pylon with glowing top accent
-      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.46, 0.58), clampMat);
-      pylon.position.set(sx * (PITCH_HALF_W + 0.30), 0.23, endSign * (PITCH_HALF_L + 0.30));
-      pylon.rotation.y = Math.PI / 4;
-      openPitchGroup.add(pylon);
-
-      const pylonCap = new THREE.Mesh(
-        new THREE.BoxGeometry(0.46, 0.05, 0.46),
-        isNorth ? railRedMat : railBlueMat,
-      );
-      pylonCap.position.set(sx * (PITCH_HALF_W + 0.30), 0.48, endSign * (PITCH_HALF_L + 0.30));
-      pylonCap.rotation.y = Math.PI / 4;
-      openPitchGroup.add(pylonCap);
-    }
+    const trim = new THREE.Mesh(buildSweptProfileGeometry(path, trimProfile, false, 0.2), trimMat);
+    openPitchGroup.add(trim);
   }
 }

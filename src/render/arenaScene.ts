@@ -32,10 +32,9 @@ import {
 import type { BallState, SimEvent } from '../sim/types.ts';
 import { DeckFloor } from './deckFloor.ts';
 import {
-  buildArmoredIndoorWalls,
   buildArmoredOpenCurbs,
+  buildConceptBGlassRink,
   buildStadiumBowlAndGantries,
-  createWallBulkheadTextures,
 } from './stadiumBuilder.ts';
 import {
   createChainLinkTexture,
@@ -204,14 +203,14 @@ export class ArenaScene {
     apron.receiveShadow = true;
     this.group.add(apron);
 
-    // 3. Perimeter Walls/Goals + Futuristic 2099 Neo-Coliseum Bowl & Swept Floodlight Pylons!
+    // 3. Concept B Pro-League Rounded Hockey-Glass Rink + Oval Stadium Bowl & Sweeping Arch Ribs!
     this.ledTex = createLedRibbonTexture();
     this.group.add(this.indoorWallsGroup);
     this.group.add(this.openPitchGroup);
     this.buildWallsAndGoals();
     this.buildOpenPitchGoalsAndCurbs();
     buildStadiumBowlAndGantries(this.group);
-    this.setOpenPitch(true);
+    this.setOpenPitch(false);
 
     // 4. 4 Treaded Bounce Domes + Holographic Pixel Score Counters
     this.buildBounceDomes();
@@ -265,8 +264,7 @@ export class ArenaScene {
   }
 
   private buildWallsAndGoals(): void {
-    const wallTex = createWallBulkheadTextures();
-    buildArmoredIndoorWalls(this.indoorWallsGroup, this.ledTex, wallTex);
+    buildConceptBGlassRink(this.indoorWallsGroup);
   }
 
   private buildOpenPitchGoalsAndCurbs(): void {
