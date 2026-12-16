@@ -135,12 +135,10 @@ export class ArenaScene {
   private readonly baseBallEmissive = new THREE.Color(0xff8424);
   private readonly curveBallEmissive = new THREE.Color(0x2ceeff);
 
-  // Live lighting & floor POM/material tuning parameters
+  // Live lighting & floor material tuning parameters
   floodTrackBall = true;
   private deck: DeckFloor;
-  private pomDepthUniform = uniform(STEEL_DEFAULTS.pomDepth);
   private bevelStrengthUniform = uniform(STEEL_DEFAULTS.bevel);
-  private cavityAoUniform = uniform(STEEL_DEFAULTS.cavityAo);
   private floorRoughScaleUniform = uniform(STEEL_DEFAULTS.roughScale);
   private time = 0;
 
@@ -201,19 +199,17 @@ export class ArenaScene {
     this.ballSpot.target = this.ballSpotTarget;
     this.group.add(this.ballSpot);
 
-    // 2. Tiled high-res steel deck: panel atlas + per-panel variation + grime + SDF markings + 3D bolts + decals
+    // 2. Futuristic Sports Court Floor (Pro Vinyl default / Neo Court toggle + analytic contact AO & scuffs)
     this.deck = new DeckFloor({
-      pomDepth: this.pomDepthUniform,
       bevel: this.bevelStrengthUniform,
-      cavityAo: this.cavityAoUniform,
       roughScale: this.floorRoughScaleUniform,
     });
     this.group.add(this.deck.group);
 
-    // Outer dark steel apron (for indoor / open modes)
+    // Outer perimeter apron (matched to Pro Vinyl default)
     this.apronMesh = new THREE.Mesh(
       new THREE.BoxGeometry(PITCH_HALF_W * 2 + 12, 0.6, PITCH_HALF_L * 2 + 14),
-      new THREE.MeshStandardMaterial({ color: 0x141b26, metalness: 0.6, roughness: 0.55 }),
+      new THREE.MeshStandardMaterial({ color: 0x152234, metalness: 0.05, roughness: 0.48 }),
     );
     this.apronMesh.position.y = -0.31;
     this.apronMesh.receiveShadow = true;
@@ -926,14 +922,6 @@ export class ArenaScene {
     }
   }
 
-  setPomDepth(val: number): void {
-    this.pomDepthUniform.value = val;
-  }
-
-  setDeckVariety(v: number): void {
-    this.deck.setVariety(v);
-  }
-
   setDeckTintVariation(v: number): void {
     this.deck.tintVar.value = v;
   }
@@ -958,37 +946,17 @@ export class ArenaScene {
     this.deck.setDecalOpacity(v);
   }
 
-  setDeckBolts(scale: number): void {
-    this.deck.setBoltScale(scale);
-  }
-
-  setTilePadding(gapPx: number): void {
-    this.deck.rebake(gapPx);
-  }
-
   setBevelStrength(val: number): void {
     this.bevelStrengthUniform.value = val;
-  }
-
-  setCavityAO(val: number): void {
-    this.cavityAoUniform.value = val;
   }
 
   setFloorStyle(style: FloorStyle): void {
     this.deck.setStyle(style);
     const apronMat = this.apronMesh.material as THREE.MeshStandardMaterial;
-    if (style === 'steel') {
-      apronMat.color.setHex(0x141b26);
-      apronMat.metalness = 0.6;
-      apronMat.roughness = 0.55;
-    } else if (style === 'vinyl') {
+    if (style === 'vinyl') {
       apronMat.color.setHex(0x152234);
       apronMat.metalness = 0.05;
       apronMat.roughness = 0.48;
-    } else if (style === 'composite') {
-      apronMat.color.setHex(0x203044);
-      apronMat.metalness = 0.1;
-      apronMat.roughness = 0.54;
     } else {
       apronMat.color.setHex(0x10141f);
       apronMat.metalness = 0.06;

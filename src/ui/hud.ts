@@ -22,8 +22,8 @@ export interface HudCallbacks {
   onFpsCapToggle: () => void;
   onLightingChange: (
     key:
-      | 'ambient' | 'key' | 'flood' | 'ballSpot' | 'ballCone' | 'pom' | 'tileGap' | 'bevel' | 'ao' | 'rough'
-      | 'variety' | 'tintVar' | 'grime' | 'grimeOpacity' | 'grimeScale' | 'decals' | 'decalOpacity' | 'bolts',
+      | 'ambient' | 'key' | 'flood' | 'ballSpot' | 'ballCone' | 'bevel' | 'rough'
+      | 'tintVar' | 'grime' | 'grimeOpacity' | 'grimeScale' | 'decals' | 'decalOpacity',
     val: number,
   ) => void;
   onBallSpotColor: (hex: string | 'team') => void;
@@ -131,10 +131,10 @@ export class GameHUD {
               <button class="hud-btn" data-goal="cage">Steel Cage</button>
               <button class="hud-btn active" data-goal="gate">Blast Gate</button>
             </div>
-            <div class="btn-row" id="floor-style-row" style="flex-wrap:wrap;">
+            <div class="btn-row" id="floor-style-row">
               ${FLOOR_STYLES.map(
                 (s) =>
-                  `<button class="hud-btn${s.id === 'steel' ? ' active' : ''}" data-floor="${s.id}" style="flex:1 1 44%;">${s.label}</button>`,
+                  `<button class="hud-btn${s.id === 'vinyl' ? ' active' : ''}" data-floor="${s.id}">${s.label}</button>`,
               ).join('')}
             </div>
           </div>
@@ -287,45 +287,23 @@ export class GameHUD {
               <input type="range" id="sl-rough" min="0.20" max="2.20" step="0.05" value="${STEEL_DEFAULTS.roughScale}" />
             </div>
             <div class="slider-row">
-              <div class="slider-head"><span>Tile Gap / Padding</span><span id="val-tile-gap"></span></div>
-              <input type="range" id="sl-tile-gap" min="0.8" max="12.0" step="0.2" value="${STEEL_DEFAULTS.tileGap}" />
-            </div>
-            <div class="slider-row">
-              <div class="slider-head"><span>Floor Depth (POM)</span><span id="val-pom"></span></div>
-              <input type="range" id="sl-pom" min="0" max="0.16" step="0.005" value="${STEEL_DEFAULTS.pomDepth}" />
-            </div>
-            <div class="slider-row">
-              <div class="slider-head"><span>Bevel Sharpness</span><span id="val-bevel"></span></div>
+              <div class="slider-head"><span>Surface Grain</span><span id="val-bevel"></span></div>
               <input type="range" id="sl-bevel" min="0" max="3.0" step="0.05" value="${STEEL_DEFAULTS.bevel}" />
             </div>
             <div class="slider-row">
-              <div class="slider-head"><span>Trench Darkness</span><span id="val-ao"></span></div>
-              <input type="range" id="sl-ao" min="0" max="1.0" step="0.05" value="${STEEL_DEFAULTS.cavityAo}" />
-            </div>
-          </div>
-        </details>
-
-        <details class="hud-acc">
-          <summary>DECK DETAIL</summary>
-          <div class="hud-acc-body">
-            <div class="slider-row">
-              <div class="slider-head"><span>Panel Variety</span><span id="val-variety">0.65</span></div>
-              <input type="range" id="sl-variety" min="0" max="1" step="0.05" value="0.65" />
-            </div>
-            <div class="slider-row">
-              <div class="slider-head"><span>Panel Tint Variation</span><span id="val-tint-var">0.60</span></div>
+              <div class="slider-head"><span>Tone Variation</span><span id="val-tint-var">0.60</span></div>
               <input type="range" id="sl-tint-var" min="0" max="1" step="0.05" value="0.60" />
             </div>
             <div class="slider-row">
-              <div class="slider-head"><span>Grime</span><span id="val-grime">0.40</span></div>
+              <div class="slider-head"><span>Surface Wear</span><span id="val-grime">0.40</span></div>
               <input type="range" id="sl-grime" min="0" max="1" step="0.05" value="0.40" />
             </div>
             <div class="slider-row">
-              <div class="slider-head"><span>Grime Opacity</span><span id="val-grime-opacity">0.80</span></div>
+              <div class="slider-head"><span>Wear Opacity</span><span id="val-grime-opacity">0.80</span></div>
               <input type="range" id="sl-grime-opacity" min="0" max="1.6" step="0.05" value="0.80" />
             </div>
             <div class="slider-row">
-              <div class="slider-head"><span>Grime Patch Size</span><span id="val-grime-scale">9.5m</span></div>
+              <div class="slider-head"><span>Wear Patch Size</span><span id="val-grime-scale">9.5m</span></div>
               <input type="range" id="sl-grime-scale" min="2" max="30" step="0.5" value="9.5" />
             </div>
             <div class="slider-row">
@@ -335,10 +313,6 @@ export class GameHUD {
             <div class="slider-row">
               <div class="slider-head"><span>Scuff Opacity</span><span id="val-decal-opacity">0.30</span></div>
               <input type="range" id="sl-decal-opacity" min="0" max="1" step="0.05" value="0.30" />
-            </div>
-            <div class="slider-row">
-              <div class="slider-head"><span>Bolt Heads</span><span id="val-bolts">0.50x</span></div>
-              <input type="range" id="sl-bolts" min="0" max="1.6" step="0.05" value="0.50" />
             </div>
           </div>
         </details>
@@ -470,7 +444,6 @@ export class GameHUD {
     bindSlider('#sl-flood', '#val-flood', (v) => `${Math.round(v)}`, (v) => cb.onLightingChange('flood', v));
     bindSlider('#sl-ball-spot', '#val-ball-spot', (v) => `${Math.round(v)}`, (v) => cb.onLightingChange('ballSpot', v));
     bindSlider('#sl-ball-cone', '#val-ball-cone', (v) => `${Math.round(v)}°`, (v) => cb.onLightingChange('ballCone', v));
-    bindSlider('#sl-pom', '#val-pom', (v) => `${v.toFixed(2)}m`, (v) => cb.onLightingChange('pom', v));
 
     const colorPicker = this.root.querySelector<HTMLInputElement>('#ball-spot-color')!;
     const swatches = this.root.querySelectorAll<HTMLButtonElement>('[data-spot-col]');
@@ -500,23 +473,13 @@ export class GameHUD {
       cb.onBallSpotColor('team');
     });
     bindSlider('#sl-bevel', '#val-bevel', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('bevel', v));
-    bindSlider('#sl-ao', '#val-ao', (v) => v.toFixed(2), (v) => cb.onLightingChange('ao', v));
     bindSlider('#sl-rough', '#val-rough', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('rough', v));
-    bindSlider('#sl-variety', '#val-variety', (v) => v.toFixed(2), (v) => cb.onLightingChange('variety', v));
     bindSlider('#sl-tint-var', '#val-tint-var', (v) => v.toFixed(2), (v) => cb.onLightingChange('tintVar', v));
     bindSlider('#sl-grime', '#val-grime', (v) => v.toFixed(2), (v) => cb.onLightingChange('grime', v));
     bindSlider('#sl-grime-opacity', '#val-grime-opacity', (v) => v.toFixed(2), (v) => cb.onLightingChange('grimeOpacity', v));
     bindSlider('#sl-grime-scale', '#val-grime-scale', (v) => `${v.toFixed(1)}m`, (v) => cb.onLightingChange('grimeScale', v));
     bindSlider('#sl-decals', '#val-decals', (v) => `${Math.round(v)}`, (v) => cb.onLightingChange('decals', v));
     bindSlider('#sl-decal-opacity', '#val-decal-opacity', (v) => v.toFixed(2), (v) => cb.onLightingChange('decalOpacity', v));
-    bindSlider('#sl-bolts', '#val-bolts', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('bolts', v));
-
-    // Only rebake the texture once the slider settles.
-    let gapTimer: number | undefined;
-    bindSlider('#sl-tile-gap', '#val-tile-gap', (v) => `${v.toFixed(1)}px`, (v) => {
-      window.clearTimeout(gapTimer);
-      gapTimer = window.setTimeout(() => cb.onLightingChange('tileGap', v), 90);
-    });
 
     const btnFlood = this.root.querySelector<HTMLButtonElement>('#btn-flood-track')!;
     btnFlood.addEventListener('click', () => {

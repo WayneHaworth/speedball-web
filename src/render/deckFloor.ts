@@ -1,17 +1,10 @@
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import {
-  Break,
-  Fn,
-  If,
-  Loop,
   abs,
-  cameraPosition,
   cameraViewMatrix,
   clamp,
   color,
-  dFdx,
-  dFdy,
   exp,
   float,
   floor,
@@ -20,7 +13,6 @@ import {
   int,
   length,
   max,
-  min,
   mix,
   mx_fractal_noise_float,
   mx_noise_float,
@@ -29,7 +21,6 @@ import {
   texture as tslTexture,
   uniform,
   uniformArray,
-  uv,
   vec2,
   vec3,
   vec4,
@@ -37,30 +28,23 @@ import {
 import { BOUNCE_DOMES, GOAL_HALF_W, PITCH_HALF_L, PITCH_HALF_W } from '../sim/constants.ts';
 import type { BallState, PlayerState } from '../sim/types.ts';
 import { STEEL_DEFAULTS } from './arenaDefaults.ts';
-import { createDeckTextures, DECK_COLS, DECK_ROWS, VARIANT_BOLTS, type DeckTextures } from './deckTextures.ts';
 
 type FloatUniform = ReturnType<typeof uniform<number>>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyNode = any; // TSL node types change as we chain operations; keep reassignable locals loose
 
-export type FloorStyle = 'steel' | 'vinyl' | 'composite' | 'neo';
+export type FloorStyle = 'vinyl' | 'neo';
 
 export const FLOOR_STYLES: readonly { id: FloorStyle; label: string }[] = [
-  { id: 'steel', label: 'Steel Deck' },
   { id: 'vinyl', label: 'Pro Vinyl' },
-  { id: 'composite', label: 'Aero Composite' },
   { id: 'neo', label: 'Neo Court' },
 ];
 
 export interface DeckUniforms {
-  pomDepth: FloatUniform;
   bevel: FloatUniform;
-  cavityAo: FloatUniform;
   roughScale: FloatUniform;
 }
 
-const CELL_W = (PITCH_HALF_W * 2) / DECK_COLS;
-const CELL_H = (PITCH_HALF_L * 2) / DECK_ROWS;
 const MAX_OCCLUDERS = 10; // 8 players + ball + spare
 
 function makeRng(seed: number) {
@@ -159,9 +143,7 @@ interface DecalSpot {
 }
 
 const DECAL_STYLE_CONFIG: Record<FloorStyle, { opacityScale: number; allowedKinds: [boolean, boolean, boolean, boolean] }> = {
-  steel: { opacityScale: 1.0, allowedKinds: [true, true, true, true] },
   vinyl: { opacityScale: 0.55, allowedKinds: [true, true, false, false] },
-  composite: { opacityScale: 0.36, allowedKinds: [true, true, false, false] },
   neo: { opacityScale: 0.24, allowedKinds: [true, true, false, false] },
 };
 
@@ -172,43 +154,28 @@ export class DeckFloor {
   readonly grimeScale = uniform(1 / 9.5);
   /** How dark the grime gets where it lies (Grime controls how much area it covers). */
   readonly grimeOpacity = uniform(0.8);
-  /** Live toggle (0 = off, 1 = on) for zero-cost analytic floor contact AO across all 4 floor styles. */
+  /** Live toggle (0 = off, 1 = on) for zero-cost analytic floor contact AO across all floor styles. */
   readonly contactAoEnabled = uniform(1);
 
-  private style: FloorStyle = 'steel';
+  private style: FloorStyle = 'vinyl';
   private floorMesh: THREE.Mesh;
   private materials: Record<FloorStyle, MeshStandardNodeMaterial>;
-  private tex: DeckTextures;
   private microTex: THREE.DataTexture;
-  private panelVecs: THREE.Vector4[] = [];
-  private panelRand: number[][] = [];
   private occluderVecs: THREE.Vector4[] = [];
-  private variety = 0.65;
-  private bolts: THREE.InstancedMesh;
-  private boltScale = 0.5;
   private decalMeshes: THREE.InstancedMesh[] = [];
   private decalSpots: DecalSpot[] = [];
   private decalCount = 12;
   private decalOpacity = 0.3;
 
   constructor(u: DeckUniforms) {
-    this.tex = createDeckTextures();
     this.microTex = createCourtMicroTexture();
 
-    const rng = makeRng(4242);
-    for (let i = 0; i < DECK_COLS * DECK_ROWS; i++) {
-      this.panelRand.push([rng(), rng(), rng(), rng(), rng()]);
-      this.panelVecs.push(new THREE.Vector4());
-    }
     for (let i = 0; i < MAX_OCCLUDERS; i++) {
       this.occluderVecs.push(new THREE.Vector4(0, 0, 1, 0));
     }
-    this.applyPanelLayout();
 
     this.materials = {
-      steel: this.buildSteelMaterial(u),
       vinyl: this.buildVinylMaterial(u),
-      composite: this.buildCompositeMaterial(u),
       neo: this.buildNeoMaterial(u),
     };
 
@@ -219,16 +186,6 @@ export class DeckFloor {
     this.floorMesh.rotation.x = -Math.PI / 2;
     this.floorMesh.receiveShadow = true;
     this.group.add(this.floorMesh);
-
-    // Real bolt heads: a few hundred instances in one draw call, crisp at any zoom (steel deck only)
-    const boltGeo = new THREE.CylinderGeometry(0.052, 0.068, 0.03, 6);
-    boltGeo.translate(0, 0.015, 0);
-    const boltMat = new THREE.MeshStandardMaterial({ color: 0x4a5463, metalness: 0.7, roughness: 0.4 });
-    this.bolts = new THREE.InstancedMesh(boltGeo, boltMat, DECK_COLS * DECK_ROWS * 8);
-    this.bolts.receiveShadow = true;
-    this.bolts.frustumCulled = false;
-    this.group.add(this.bolts);
-    this.rebuildBolts();
 
     this.buildDecals();
     this.applyStyleVisibility();
@@ -246,59 +203,11 @@ export class DeckFloor {
   }
 
   private applyStyleVisibility(): void {
-    this.bolts.visible = this.style === 'steel';
     const cfg = DECAL_STYLE_CONFIG[this.style];
     for (let k = 0; k < this.decalMeshes.length; k++) {
       this.decalMeshes[k].visible = cfg.allowedKinds[k];
       (this.decalMeshes[k].material as THREE.MeshStandardMaterial).opacity = this.decalOpacity * cfg.opacityScale;
     }
-  }
-
-  // ---------- Panel layout (variant / mirroring / tint per panel) ----------
-  private applyPanelLayout(): void {
-    const v = this.variety;
-    for (let gy = 0; gy < DECK_ROWS; gy++) {
-      for (let gx = 0; gx < DECK_COLS; gx++) {
-        const i = gy * DECK_COLS + gx;
-        const [r1, r2, r3, r4, r5] = this.panelRand[i];
-        let variant = 0;
-        // The halfway row carries the centre line and circle: keep it to plain plates so paint isn't cut by seams
-        const centreRow = gy === Math.floor(DECK_ROWS / 2);
-        if (centreRow) {
-          variant = 0;
-        } else if (r1 < v * 0.3) {
-          const edgeCol = gx === 0 || gx === DECK_COLS - 1;
-          variant = edgeCol ? (r2 < 0.75 ? 2 : 3) : r2 < 0.3 ? 2 : 3;
-        } else if (r2 < v * 0.5) {
-          variant = 1;
-        }
-        const flips = v > 0.05;
-        this.panelVecs[i].set(variant, flips && r3 < 0.5 ? 1 : 0, flips && r4 < 0.5 ? 1 : 0, r5);
-      }
-    }
-  }
-
-  private rebuildBolts(): void {
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const s = new THREE.Vector3(this.boltScale, this.boltScale, this.boltScale);
-    const p = new THREE.Vector3();
-    let n = 0;
-    if (this.boltScale > 0.01) {
-      for (let gy = 0; gy < DECK_ROWS; gy++) {
-        for (let gx = 0; gx < DECK_COLS; gx++) {
-          const variant = this.panelVecs[gy * DECK_COLS + gx].x;
-          for (const [bu, bv] of VARIANT_BOLTS[variant]) {
-            p.set(-PITCH_HALF_W + (gx + bu) * CELL_W, 0, -PITCH_HALF_L + (gy + bv) * CELL_H);
-            q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), ((gx * 7 + gy * 13 + n) % 6) * 0.52);
-            m.compose(p, q, s);
-            this.bolts.setMatrixAt(n++, m);
-          }
-        }
-      }
-    }
-    this.bolts.count = n;
-    this.bolts.instanceMatrix.needsUpdate = true;
   }
 
   // ---------- Shared TSL helpers (contact AO & SDF pitch markings) ----------
@@ -410,125 +319,7 @@ export class DeckFloor {
     return { whiteM, redM, blueM, yellowM, northCreaseFill, southCreaseFill, centerCircleFill };
   }
 
-  // ---------- 1. STEEL DECK (Original POM riveted industrial deck — 100% preserved) ----------
-  private buildSteelMaterial(u: DeckUniforms): MeshStandardNodeMaterial {
-    const tex = this.tex;
-    const panelArr = uniformArray(this.panelVecs, 'vec4');
-    const tintVar = this.tintVar;
-    const grimeAmt = this.grime;
-    const grimeScale = this.grimeScale;
-    const grimeOpacity = this.grimeOpacity;
-
-    const mat = new MeshStandardNodeMaterial();
-
-    // Panel grid coordinates: x across, y toward +Z (matches the atlas "canvas-local" convention)
-    const grid = vec2(uv().x.mul(DECK_COLS), float(1).sub(uv().y).mul(DECK_ROWS));
-    const pid = floor(grid);
-    const idx = int(clamp(pid.y, 0, DECK_ROWS - 1).mul(DECK_COLS).add(clamp(pid.x, 0, DECK_COLS - 1)));
-    const pd = panelArr.element(idx);
-    const variant = pd.x;
-    const flip = vec2(pd.y, pd.z);
-    const sgn = vec2(1, 1).sub(flip.mul(2));
-    const cell = vec2(variant.sub(floor(variant.mul(0.5)).mul(2)), floor(variant.mul(0.5)));
-
-    // Continuous gradients so mip selection doesn't spike at panel boundaries (fract seams)
-    const gdx = dFdx(grid).mul(vec2(0.5, -0.5));
-    const gdy = dFdy(grid).mul(vec2(0.5, -0.5));
-    const atlasUV = (l: ReturnType<typeof vec2>) => {
-      const c = cell.add(fract(l)).mul(0.5);
-      return vec2(c.x, float(1).sub(c.y));
-    };
-    const sample = (t: THREE.Texture, l: ReturnType<typeof vec2>) => tslTexture(t, atlasUV(l)).grad(gdx, gdy);
-
-    const local0 = fract(grid);
-    const localF = mix(local0, vec2(1, 1).sub(local0), flip);
-
-    // Steep parallax occlusion mapping in panel-local space
-    const pomLocal = Fn(() => {
-      const viewInto = positionWorld.sub(cameraPosition).normalize();
-      const denom = max(viewInto.y.negate(), float(0.26));
-      const maxDelta = vec2(viewInto.x.div(denom.mul(CELL_W)), viewInto.z.div(denom.mul(CELL_H)))
-        .mul(u.pomDepth)
-        .mul(sgn);
-      const layers = 12;
-      const step = float(1 / layers);
-      const delta = maxDelta.div(layers);
-      const cur = localF.toVar();
-      const curDepth = float(0).toVar();
-      const mapDepth = float(1).sub(sample(tex.surface, cur).r).toVar();
-      Loop(layers, () => {
-        If(curDepth.greaterThanEqual(mapDepth), () => {
-          Break();
-        });
-        cur.addAssign(delta);
-        curDepth.addAssign(step);
-        mapDepth.assign(float(1).sub(sample(tex.surface, cur).r));
-      });
-      const prev = cur.sub(delta);
-      const after = mapDepth.sub(curDepth);
-      const before = float(1).sub(sample(tex.surface, prev).r).sub(curDepth.sub(step));
-      const w = clamp(after.div(after.sub(before).add(0.0001)), 0, 1);
-      return prev.mul(w).add(cur.mul(float(1).sub(w)));
-    })();
-
-    const surf = sample(tex.surface, pomLocal);
-    const height = surf.r;
-    const nrm = sample(tex.normal, pomLocal).xyz.mul(2).sub(1);
-
-    // Per-panel tint & roughness shift
-    const tintF = pd.w.sub(0.5).mul(2).mul(tintVar);
-    let albedo: AnyNode = sample(tex.albedo, pomLocal).rgb.mul(float(1).add(tintF.mul(0.22)));
-    albedo = albedo.mul(vec3(float(1).sub(tintF.mul(0.03)), 1, float(1).add(tintF.mul(0.05))));
-
-    // Large-scale grime / wear (world space, much bigger than a panel so nothing repeats)
-    const wp = positionWorld;
-    const n1 = mx_fractal_noise_float(vec3(wp.x, 0.0, wp.z).mul(grimeScale), 4, 2.0, 0.5);
-    const n2 = mx_noise_float(vec3(wp.x, 3.7, wp.z).mul(grimeScale.mul(5.0)));
-    const patch = clamp(n1.mul(1.1).add(0.1), 0, 1).mul(n2.mul(0.35).add(0.75));
-    const seamGrime = float(1).sub(surf.g).mul(0.6);
-    const grimeMask = clamp(patch.add(seamGrime).mul(grimeAmt), 0, 1);
-    const grimeDark = clamp(grimeMask.mul(grimeOpacity), 0, 1);
-    albedo = mix(albedo, albedo.mul(vec3(0.42, 0.4, 0.37)), grimeDark);
-
-    const ao = mix(float(1), surf.g, u.cavityAo);
-    albedo = albedo.mul(ao);
-
-    // Pitch markings as analytic distance fields (paint sits on plate tops only)
-    const p = vec2(wp.x, wp.z);
-    const m = this.buildCorePitchMarkings(p, 0.085);
-    const paintOn = smoothstep(0.55, 0.8, height);
-    const whiteM = m.whiteM.mul(paintOn).mul(0.62);
-    const redM = m.redM.mul(paintOn).mul(0.86);
-    const blueM = m.blueM.mul(paintOn).mul(0.86);
-    const yellowM = m.yellowM.mul(paintOn).mul(0.82);
-    const paintWear = float(1).sub(grimeDark.mul(0.45));
-    albedo = mix(albedo, color(0xd2e4f8), whiteM.mul(paintWear));
-    albedo = mix(albedo, color(0xff5252), redM.mul(paintWear));
-    albedo = mix(albedo, color(0x48a8ff), blueM.mul(paintWear));
-    albedo = mix(albedo, color(0xebc83e), yellowM.mul(paintWear));
-    const paint = max(max(whiteM, yellowM), max(redM, blueM));
-
-    const fullContactAo = this.buildContactAo(p);
-
-    mat.colorNode = albedo.mul(mix(float(1), fullContactAo, 0.34));
-    mat.aoNode = clamp(ao.mul(fullContactAo), 0.14, 1.0);
-    mat.roughnessNode = clamp(
-      mix(surf.b.mul(u.roughScale).add(tintF.mul(0.06)).add(grimeDark.mul(0.18)), float(0.85), paint)
-        .add(float(1).sub(fullContactAo).mul(0.28)),
-      0.12,
-      0.98,
-    );
-    mat.metalnessNode = mix(surf.a, float(0), paint);
-
-    // Tangent-space normal -> world -> view. Plane: tangent = +X, bitangent (texture +v) = -Z.
-    const nTS = vec3(nrm.x.mul(u.bevel).mul(sgn.x), nrm.y.mul(u.bevel).mul(sgn.y), nrm.z);
-    const nWorld = vec3(nTS.x, nTS.z, nTS.y.negate()).normalize();
-    mat.normalNode = cameraViewMatrix.mul(vec4(nWorld, 0)).xyz.normalize();
-
-    return mat;
-  }
-
-  // ---------- 2. PRO VINYL (Deep slate-navy satin athletic polyurethane court) ----------
+  // ---------- 1. PRO VINYL (Deep slate-navy satin athletic polyurethane court — DEFAULT) ----------
   private buildVinylMaterial(u: DeckUniforms): MeshStandardNodeMaterial {
     const mat = new MeshStandardNodeMaterial();
     const wp = positionWorld;
@@ -651,133 +442,7 @@ export class DeckFloor {
     return mat;
   }
 
-  // ---------- 3. AERO COMPOSITE (Sleek architectural modular synthetic sports tiles) ----------
-  private buildCompositeMaterial(u: DeckUniforms): MeshStandardNodeMaterial {
-    const mat = new MeshStandardNodeMaterial();
-    const wp = positionWorld;
-    const p = vec2(wp.x, wp.z);
-    const aa = (d: AnyNode) => this.aa(d);
-
-    const roughFactor = u.roughScale.div(float(STEEL_DEFAULTS.roughScale));
-
-    // Clean 3.0m x 3.0m architectural modular synthetic sports tiles (9 x 14 exact symmetry!)
-    const tileSize = 3.0;
-    const tileCoord = p.div(float(tileSize));
-    const tileId = floor(tileCoord);
-    const tileLocal = fract(tileCoord);
-
-    const edgeX = min(tileLocal.x, float(1).sub(tileLocal.x)).mul(float(tileSize));
-    const edgeZ = min(tileLocal.y, float(1).sub(tileLocal.y)).mul(float(tileSize));
-    const seamDist = min(edgeX, edgeZ);
-    const fwP = max(max(fwidth(p.x), fwidth(p.y)), float(0.002));
-
-    // Crisp architectural beveled tile joint (zero industrial rivets/grates)
-    const grooveMask = float(1).sub(smoothstep(float(0.006), max(float(0.016), fwP.mul(1.6)), seamDist));
-    const bevelX = float(1).sub(smoothstep(float(0.012), float(0.062), edgeX));
-    const bevelZ = float(1).sub(smoothstep(float(0.012), float(0.062), edgeZ));
-    const bevelRim = max(bevelX, bevelZ).mul(float(1).sub(grooveMask));
-
-    // Subtle per-tile architectural tonal variety (matches pearl-white & marine-blue Blender walls)
-    const tileRandA = mx_noise_float(vec3(tileId.x.mul(1.93), float(0.7), tileId.y.mul(2.41)));
-    const tileRandB = mx_noise_float(vec3(tileId.x.mul(3.11), float(5.2), tileId.y.mul(1.37)));
-    const tileTint = tileRandA.mul(0.08).mul(this.tintVar);
-
-    // Court zones: sleek matte architectural slate-blue court + cool pearl-slate outer track + navy crease zones
-    const trackHalfW = PITCH_HALF_W - 1.5;
-    const trackHalfL = PITCH_HALF_L - 1.5;
-    const trackD = max(abs(p.x).sub(trackHalfW), abs(p.y).sub(trackHalfL));
-    const insideTrack = aa(trackD);
-    const outerRail = aa(abs(trackD).sub(0.075));
-    const innerRail = aa(abs(trackD.add(0.28)).sub(0.032));
-
-    const m = this.buildCorePitchMarkings(p, 0.088);
-
-    let baseCol: AnyNode = mix(color(0x31465e), color(0x283a50), insideTrack);
-    baseCol = mix(baseCol, color(0x2d435c), m.centerCircleFill.mul(0.65));
-    baseCol = mix(baseCol, color(0x1f2e42), max(m.northCreaseFill, m.southCreaseFill).mul(insideTrack).mul(0.65));
-
-    // Subtle per-tile cool/warm luminance shift
-    baseCol = baseCol.mul(
-      vec3(float(1).add(tileTint.mul(0.85)), float(1).add(tileTint), float(1).add(tileTint.mul(1.15))),
-    );
-
-    // Tactile micro-grip texture from mipmapped microTex
-    const micro = tslTexture(this.microTex, p.mul(1.15));
-    const microN = micro.xy.mul(2).sub(1);
-    const gripGrain = micro.w.sub(0.5);
-
-    const broadTone = mx_fractal_noise_float(vec3(wp.x, float(0.0), wp.z).mul(0.18), 3, 2.0, 0.5);
-    const wearPatina = clamp(
-      mx_fractal_noise_float(vec3(wp.x, float(3.4), wp.z).mul(this.grimeScale), 3, 2.0, 0.5)
-        .mul(0.8)
-        .add(0.2)
-        .mul(this.grime)
-        .mul(this.grimeOpacity)
-        .mul(0.2),
-      0,
-      0.38,
-    );
-
-    let albedo: AnyNode = baseCol.mul(float(1).add(gripGrain.mul(0.035)).add(broadTone.mul(0.02)));
-    // Subtle light catch on beveled tile shoulders + dark architectural seam groove
-    const seamAo = mix(float(1), float(0.56), grooveMask.mul(u.cavityAo));
-    albedo = albedo.mul(seamAo).mul(float(1).add(bevelRim.mul(0.035)));
-    albedo = mix(albedo, albedo.mul(vec3(0.75, 0.78, 0.82)), wearPatina);
-
-    // Bold futuristic court markings: double-rail border, inner technical center ring, clean lane accents
-    const innerRing = aa(abs(length(p).sub(2.3)).sub(0.042));
-    // Subtle wing corridor hash marks aligned with dome lanes (x = +-6.4)
-    const wingLine = aa(abs(abs(p.x).sub(6.4)).sub(0.032))
-      .mul(aa(abs(p.y).sub(trackHalfL - 0.6)))
-      .mul(float(1).sub(m.centerCircleFill))
-      .mul(0.28);
-
-    const paintOnTile = float(1).sub(grooveMask.mul(0.85));
-    const whiteM = clamp(max(max(m.whiteM, outerRail), max(innerRail.mul(0.55), max(innerRing.mul(0.5), wingLine))), 0, 1)
-      .mul(paintOnTile)
-      .mul(0.92);
-    const redM = m.redM.mul(paintOnTile).mul(0.94);
-    const blueM = m.blueM.mul(paintOnTile).mul(0.94);
-    const yellowM = m.yellowM.mul(paintOnTile).mul(0.92);
-
-    albedo = mix(albedo, color(0xeef5ff), whiteM);
-    albedo = mix(albedo, color(0xff5258), redM);
-    albedo = mix(albedo, color(0x46b0ff), blueM);
-    albedo = mix(albedo, color(0xf5cf45), yellowM);
-    const paint = max(max(whiteM, yellowM), max(redM, blueM));
-
-    const fullContactAo = this.buildContactAo(p);
-
-    const compRough = float(0.49)
-      .add(tileRandB.mul(0.04).mul(this.tintVar))
-      .add(broadTone.mul(0.045))
-      .add(gripGrain.mul(0.04))
-      .add(grooveMask.mul(0.26))
-      .add(wearPatina.mul(0.14));
-
-    mat.colorNode = albedo.mul(mix(float(1), fullContactAo, 0.34));
-    mat.aoNode = clamp(seamAo.mul(fullContactAo), 0.14, 1.0);
-    mat.roughnessNode = clamp(
-      mix(compRough.mul(roughFactor), float(0.72).mul(clamp(roughFactor, 0.65, 1.35)), paint)
-        .add(float(1).sub(fullContactAo).mul(0.28)),
-      0.14,
-      0.98,
-    );
-    mat.metalnessNode = mix(float(0.08).mul(float(1).sub(grooveMask)), float(0.0), paint);
-
-    // Analytic beveled tile edge normals + fine micro-grip relief
-    const sideX = smoothstep(float(0.49), float(0.51), tileLocal.x).mul(2).sub(1);
-    const sideZ = smoothstep(float(0.49), float(0.51), tileLocal.y).mul(2).sub(1);
-    const bevelAmt = clamp(u.bevel.div(float(STEEL_DEFAULTS.bevel)), 0.15, 2.8);
-    const nx = sideX.mul(bevelX).mul(float(1).sub(grooveMask)).mul(0.19).add(microN.x.mul(0.05)).mul(bevelAmt);
-    const nz = sideZ.mul(bevelZ).mul(float(1).sub(grooveMask)).mul(0.19).add(microN.y.mul(0.05)).mul(bevelAmt);
-    const nWorld = vec3(nx, float(1.0), nz).normalize();
-    mat.normalNode = cameraViewMatrix.mul(vec4(nWorld, 0)).xyz.normalize();
-
-    return mat;
-  }
-
-  // ---------- 4. NEO COURT (Ultra-clean high-contrast esports / Olympic polyurethane court) ----------
+  // ---------- 2. NEO COURT (Ultra-clean high-contrast esports / Olympic polyurethane court) ----------
   private buildNeoMaterial(u: DeckUniforms): MeshStandardNodeMaterial {
     const mat = new MeshStandardNodeMaterial();
     const wp = positionWorld;
@@ -1041,17 +706,6 @@ export class DeckFloor {
     for (const m of this.decalMeshes) (m.material as THREE.MeshStandardMaterial).opacity = v * scale;
   }
 
-  setVariety(v: number): void {
-    this.variety = v;
-    this.applyPanelLayout();
-    this.rebuildBolts();
-  }
-
-  setBoltScale(s: number): void {
-    this.boltScale = s;
-    this.rebuildBolts();
-  }
-
   setOccluders(players: PlayerState[], ball: BallState): void {
     let idx = 0;
     for (let i = 0; i < players.length && idx < MAX_OCCLUDERS - 1; i++) {
@@ -1071,9 +725,5 @@ export class DeckFloor {
     while (idx < MAX_OCCLUDERS) {
       this.occluderVecs[idx++].set(0, 0, 1, 0);
     }
-  }
-
-  rebake(seamGap: number): void {
-    this.tex.rebake(seamGap);
   }
 }
