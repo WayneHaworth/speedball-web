@@ -32,6 +32,12 @@ import {
 import type { BallState, SimEvent } from '../sim/types.ts';
 import { DeckFloor } from './deckFloor.ts';
 import {
+  buildArmoredIndoorWalls,
+  buildArmoredOpenCurbs,
+  buildStadiumBowlAndGantries,
+  createWallBulkheadTextures,
+} from './stadiumBuilder.ts';
+import {
   createChainLinkTexture,
   createContactShadowTexture,
   createHexForcefieldTexture,
@@ -198,12 +204,13 @@ export class ArenaScene {
     apron.receiveShadow = true;
     this.group.add(apron);
 
-    // 3. Perimeter Walls/Goals: build BOTH Open Pitch (Mario Strikers default!) & Indoor Arena (toggleable!)
+    // 3. Perimeter Walls/Goals + Futuristic 2099 Neo-Coliseum Bowl & Swept Floodlight Pylons!
     this.ledTex = createLedRibbonTexture();
     this.group.add(this.indoorWallsGroup);
     this.group.add(this.openPitchGroup);
     this.buildWallsAndGoals();
     this.buildOpenPitchGoalsAndCurbs();
+    buildStadiumBowlAndGantries(this.group);
     this.setOpenPitch(true);
 
     // 4. 4 Treaded Bounce Domes + Holographic Pixel Score Counters
@@ -258,119 +265,17 @@ export class ArenaScene {
   }
 
   private buildWallsAndGoals(): void {
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x3a4a5f,
-      metalness: 0.55,
-      roughness: 0.48,
-    });
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: 0x44566e,
-      metalness: 0.6,
-      roughness: 0.4,
-      side: THREE.DoubleSide,
-    });
-    const ledMat = new THREE.MeshBasicMaterial({
-      map: this.ledTex,
-      color: 0x80c4ff,
-    });
-
-    // Sidewalls (X = +-PITCH_HALF_W) -> placed inside indoorWallsGroup so they toggle cleanly!
-    for (const side of [-1, 1]) {
-      const w = new THREE.Mesh(new THREE.BoxGeometry(0.6, WALL_HEIGHT, PITCH_HALF_L * 2 + 1.2), wallMat);
-      w.position.set(side * (PITCH_HALF_W + 0.3), WALL_HEIGHT * 0.5, 0);
-      w.receiveShadow = true;
-      this.indoorWallsGroup.add(w);
-
-      // Curved quarter-pipe cove where deck meets wall (visual only, physics walls unchanged)
-      const coveR = 0.75;
-      const cove = new THREE.Mesh(
-        new THREE.CylinderGeometry(coveR, coveR, PITCH_HALF_L * 2, 16, 1, true, side > 0 ? 0 : -Math.PI / 2, Math.PI / 2),
-        trimMat,
-      );
-      cove.rotation.x = Math.PI / 2;
-      cove.position.set(side * (PITCH_HALF_W - coveR), coveR, 0);
-      cove.receiveShadow = true;
-      this.indoorWallsGroup.add(cove);
-
-      // Glowing LED stadium ribbon above wall
-      const led = new THREE.Mesh(new THREE.PlaneGeometry(PITCH_HALF_L * 2, 0.72), ledMat);
-      led.position.set(side * (PITCH_HALF_W - 0.02), WALL_HEIGHT + 0.55, 0);
-      led.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
-      this.indoorWallsGroup.add(led);
-    }
-
-    // Endwalls flanking the goal mouths + armored goal recesses
-    const sideSegW = PITCH_HALF_W - GOAL_HALF_W;
-    for (const endSign of [-1, 1]) {
-      const zWall = endSign * (PITCH_HALF_L + 0.3);
-      for (const sx of [-1, 1]) {
-        const seg = new THREE.Mesh(new THREE.BoxGeometry(sideSegW + 0.4, WALL_HEIGHT, 0.6), wallMat);
-        seg.position.set(sx * (GOAL_HALF_W + sideSegW * 0.5 + 0.15), WALL_HEIGHT * 0.5, zWall);
-        seg.receiveShadow = true;
-        this.indoorWallsGroup.add(seg);
-      }
-
-      // LED ribbon along endwall
-      const endLed = new THREE.Mesh(new THREE.PlaneGeometry(PITCH_HALF_W * 2, 0.72), ledMat);
-      endLed.position.set(0, WALL_HEIGHT + 0.55, endSign * (PITCH_HALF_L - 0.02));
-      endLed.rotation.y = endSign > 0 ? Math.PI : 0;
-      this.indoorWallsGroup.add(endLed);
-
-      // Goal frame & dark recess
-      const frameColor = endSign < 0 ? 0xff4242 : 0x3b9eff;
-      const goalFrameMat = new THREE.MeshStandardMaterial({
-        color: 0x111722,
-        metalness: 0.85,
-        roughness: 0.28,
-      });
-      const glowStripMat = new THREE.MeshBasicMaterial({ color: frameColor });
-
-      // Crossbar
-      const crossbar = new THREE.Mesh(new THREE.BoxGeometry(GOAL_HALF_W * 2 + 0.8, 0.45, 0.65), goalFrameMat);
-      crossbar.position.set(0, GOAL_HEIGHT + 0.15, endSign * (PITCH_HALF_L + 0.25));
-      this.indoorWallsGroup.add(crossbar);
-
-      // Glowing neon threshold strip
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(GOAL_HALF_W * 2, 0.06, 0.14), glowStripMat);
-      strip.position.set(0, 0.04, endSign * (PITCH_HALF_L + 0.04));
-      this.indoorWallsGroup.add(strip);
-
-      // Goal recess back & side walls
-      const back = new THREE.Mesh(new THREE.BoxGeometry(GOAL_HALF_W * 2 + 0.4, GOAL_HEIGHT + 0.3, 0.35), goalFrameMat);
-      back.position.set(0, GOAL_HEIGHT * 0.5, endSign * (PITCH_HALF_L + GOAL_DEPTH));
-      this.indoorWallsGroup.add(back);
-
-      for (const sx of [-1, 1]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.35, GOAL_HEIGHT + 0.3, GOAL_DEPTH + 0.3), goalFrameMat);
-        post.position.set(sx * (GOAL_HALF_W + 0.18), GOAL_HEIGHT * 0.5, endSign * (PITCH_HALF_L + GOAL_DEPTH * 0.5));
-        this.indoorWallsGroup.add(post);
-      }
-    }
+    const wallTex = createWallBulkheadTextures();
+    buildArmoredIndoorWalls(this.indoorWallsGroup, this.ledTex, wallTex);
   }
 
   private buildOpenPitchGoalsAndCurbs(): void {
-    // Low unobstructed steel perimeter curb + subtle glowing touchline strip (Mario Strikers feel, zero camera blocking!)
-    const curbMat = new THREE.MeshStandardMaterial({ color: 0x1b2636, metalness: 0.72, roughness: 0.48 });
-    const railGlowMat = new THREE.MeshBasicMaterial({ color: 0x3b8eff, transparent: true, opacity: 0.55 });
-
-    for (const side of [-1, 1]) {
-      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, PITCH_HALF_L * 2 + 0.4), curbMat);
-      curb.position.set(side * (PITCH_HALF_W + 0.12), 0.06, 0);
-      curb.receiveShadow = true;
-      this.openPitchGroup.add(curb);
-
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, PITCH_HALF_L * 2), railGlowMat);
-      rail.position.set(side * (PITCH_HALF_W + 0.03), 0.13, 0);
-      this.openPitchGroup.add(rail);
-    }
+    // Sleek futuristic low armored touchline curbs + glowing cyber corner bollards (zero camera blocking!)
+    buildArmoredOpenCurbs(this.openPitchGroup);
 
     const sideSegW = PITCH_HALF_W - GOAL_HALF_W;
     for (const endSign of [-1, 1]) {
-      for (const sx of [-1, 1]) {
-        const endCurb = new THREE.Mesh(new THREE.BoxGeometry(sideSegW + 0.24, 0.12, 0.24), curbMat);
-        endCurb.position.set(sx * (GOAL_HALF_W + sideSegW * 0.5 + 0.12), 0.06, endSign * (PITCH_HALF_L + 0.12));
-        this.openPitchGroup.add(endCurb);
-      }
+      void sideSegW;
 
       // Heavy matte gunmetal armored goal arch + twin siren beacons (shared by Hex, Cage, and Gate styles!)
       const teamColor = endSign < 0 ? 0xff4545 : 0x3da2ff;
