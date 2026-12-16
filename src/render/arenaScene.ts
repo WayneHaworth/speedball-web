@@ -30,7 +30,7 @@ import {
   WALL_HEIGHT,
 } from '../sim/constants.ts';
 import type { BallState, PlayerState, SimEvent } from '../sim/types.ts';
-import { SHOW_LEGACY_STANDS, SMOG_DEFAULTS, STEEL_DEFAULTS } from './arenaDefaults.ts';
+import { SHOW_LEGACY_STANDS, STEEL_DEFAULTS } from './arenaDefaults.ts';
 import { DeckFloor, type FloorStyle } from './deckFloor.ts';
 import { HarborArena } from './harborArena.ts';
 import {
@@ -66,15 +66,6 @@ interface SparkParticle {
   vz: number;
   life: number;
   maxLife: number;
-}
-
-interface SmokePuff {
-  mesh: THREE.Mesh;
-  baseX: number;
-  baseZ: number;
-  baseY: number;
-  phase: number;
-  scale: number;
 }
 
 interface FootDustPuff {
@@ -118,8 +109,6 @@ export class ArenaScene {
   private goalFlashTimers: [number, number] = [0, 0];
   private goalStyle: GoalStyle = 'gate';
   private ledTex: THREE.CanvasTexture;
-  private smokePuffs: SmokePuff[] = [];
-  private smokeMat: THREE.MeshBasicMaterial;
   private smokeTex: THREE.CanvasTexture;
   private ballShadowMesh!: THREE.Mesh;
   private ballShadowStrength = uniform(0.75);
@@ -137,17 +126,13 @@ export class ArenaScene {
   private readonly baseBallEmissive = new THREE.Color(0xff8424);
   private readonly curveBallEmissive = new THREE.Color(0x2ceeff);
 
-  // Live lighting, smoke & floor POM/material tuning parameters
+  // Live lighting & floor POM/material tuning parameters
   floodTrackBall = true;
-  smokeDensity = SMOG_DEFAULTS.density;
-  smokeSpeed = SMOG_DEFAULTS.speed;
-  smokeHeight = SMOG_DEFAULTS.height;
   private deck: DeckFloor;
   private pomDepthUniform = uniform(STEEL_DEFAULTS.pomDepth);
   private bevelStrengthUniform = uniform(STEEL_DEFAULTS.bevel);
   private cavityAoUniform = uniform(STEEL_DEFAULTS.cavityAo);
   private floorRoughScaleUniform = uniform(STEEL_DEFAULTS.roughScale);
-  private smokeWindAngle = (338 * Math.PI) / 180;
   private time = 0;
 
   constructor(scene: THREE.Scene) {
@@ -241,19 +226,8 @@ export class ArenaScene {
 
     // (Wall Stars & Midfield Warp Portals removed to keep perimeter walls clean and unobstructed!)
 
-    // 7. Grounded Low-Lying Drifting Stadium Smog (horizontal ground-hugging layers — never blocks camera!)
-    const smokeTex = createSoftSmokeTexture();
-    this.smokeTex = smokeTex;
-    this.smokeMat = new THREE.MeshBasicMaterial({
-      map: smokeTex,
-      color: 0x9ac0e8,
-      transparent: true,
-      opacity: 0.14,
-      depthWrite: false,
-      blending: THREE.NormalBlending,
-      side: THREE.DoubleSide,
-    });
-    this.buildGroundSmog();
+    // Soft texture reused for subtle sprint/dive footstep dust puffs (ground smog removed for crisp clarity!)
+    this.smokeTex = createSoftSmokeTexture();
 
     // 8. Steel Ball + Fiery Comet Trail + Ball Point Light
     this.ballMat = new THREE.MeshStandardMaterial({
@@ -605,27 +579,6 @@ export class ArenaScene {
     }
   }
 
-  private buildGroundSmog(): void {
-    // Low-lying horizontal drifting ground smog sheets (stays around boot/knee level, never blocks camera!)
-    const planeGeo = new THREE.PlaneGeometry(1, 1);
-    const cols = 4;
-    const rows = 6;
-    for (let ix = 0; ix < cols; ix++) {
-      for (let iz = 0; iz < rows; iz++) {
-        const bx = ((ix + 0.5) / cols - 0.5) * (PITCH_HALF_W * 1.85);
-        const bz = ((iz + 0.5) / rows - 0.5) * (PITCH_HALF_L * 1.85);
-        const mesh = new THREE.Mesh(planeGeo, this.smokeMat);
-        mesh.rotation.x = -Math.PI / 2;
-        const scale = 8.5 + ((ix * 7 + iz * 13) % 5) * 1.4;
-        const baseY = 0.14 + ((ix + iz) % 3) * 0.22;
-        mesh.scale.set(scale, scale, 1);
-        mesh.position.set(bx, baseY, bz);
-        this.group.add(mesh);
-        this.smokePuffs.push({ mesh, baseX: bx, baseZ: bz, baseY, phase: (ix * 1.7 + iz * 2.3), scale });
-      }
-    }
-  }
-
   spawnSparks(x: number, y: number, z: number, count: number, colorHex: number, speed = 8.5): void {
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
@@ -796,21 +749,6 @@ export class ArenaScene {
       }
     }
 
-    // Grounded drifting smog
-    this.smokeMat.opacity = this.smokeDensity * 0.22;
-    const wx = Math.cos(this.smokeWindAngle) * this.smokeSpeed * 1.4;
-    const wz = Math.sin(this.smokeWindAngle) * this.smokeSpeed * 1.4;
-    for (const p of this.smokePuffs) {
-      let x = p.baseX + ((this.time * wx + p.phase * 3) % (PITCH_HALF_W * 2));
-      let z = p.baseZ + ((this.time * wz + p.phase * 3) % (PITCH_HALF_L * 2));
-      if (x > PITCH_HALF_W) x -= PITCH_HALF_W * 2;
-      if (x < -PITCH_HALF_W) x += PITCH_HALF_W * 2;
-      if (z > PITCH_HALF_L) z -= PITCH_HALF_L * 2;
-      if (z < -PITCH_HALF_L) z += PITCH_HALF_L * 2;
-      p.mesh.position.set(x, p.baseY * this.smokeHeight, z);
-      p.mesh.rotation.z = p.phase + this.time * 0.06 * this.smokeSpeed;
-    }
-
     // Process simulation VFX events
     for (const ev of events) {
       if (ev.type === 'tackle' && ev.x !== undefined && ev.z !== undefined) {
@@ -931,7 +869,8 @@ export class ArenaScene {
   }
 
   setKeyShadowEnabled(enabled: boolean): void {
-    this.keyLight.castShadow = enabled;
+    // WebGPURenderer reads shadow.intensity as a live GPU uniform (toggling castShadow after compile leaves stale depth!)
+    this.keyLight.shadow.intensity = enabled ? 1.0 : 0.0;
   }
 
   setBallContactShadowEnabled(enabled: boolean): void {
@@ -1025,9 +964,5 @@ export class ArenaScene {
 
   setFloorRoughness(val: number): void {
     this.floorRoughScaleUniform.value = val;
-  }
-
-  setSmokeTint(hex: number): void {
-    this.smokeMat.color.setHex(hex);
   }
 }

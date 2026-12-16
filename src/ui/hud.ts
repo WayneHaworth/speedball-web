@@ -1,5 +1,5 @@
 import type { RoomStatus } from '../net/roomClient.ts';
-import { SMOG_DEFAULTS, STEEL_DEFAULTS } from '../render/arenaDefaults.ts';
+import { STEEL_DEFAULTS } from '../render/arenaDefaults.ts';
 import type { ArenaTheme, GoalStyle } from '../render/arenaScene.ts';
 import type { AnimKey } from '../render/characterRig.ts';
 import { FLOOR_STYLES, type FloorStyle } from '../render/deckFloor.ts';
@@ -28,7 +28,6 @@ export interface HudCallbacks {
   ) => void;
   onBallSpotColor: (hex: string | 'team') => void;
   onFloodTrackToggle: (enabled: boolean) => void;
-  onSmokeChange: (key: 'density' | 'speed' | 'height', val: number) => void;
   onTuningChange: (
     key:
       | 'chipKick' | 'chipLift' | 'chipCeiling' | 'aftertouchWindow' | 'curveStrength'
@@ -154,24 +153,6 @@ export class GameHUD {
                 <button class="hud-btn" data-anim="hit">Hit</button>
               </div>
               <button class="hud-btn" id="btn-drop-ball">Drop Ball Here</button>
-            </div>
-          </details>
-
-          <details class="hud-acc">
-            <summary>GROUND SMOG</summary>
-            <div class="hud-acc-body">
-              <div class="slider-row">
-                <div class="slider-head"><span>Density</span><span id="val-smoke-density"></span></div>
-                <input type="range" id="sl-smoke-density" min="0" max="1.4" step="0.05" value="${SMOG_DEFAULTS.density}" />
-              </div>
-              <div class="slider-row">
-                <div class="slider-head"><span>Drift Speed</span><span id="val-smoke-speed"></span></div>
-                <input type="range" id="sl-smoke-speed" min="0" max="3" step="0.1" value="${SMOG_DEFAULTS.speed}" />
-              </div>
-              <div class="slider-row">
-                <div class="slider-head"><span>Smog Height</span><span id="val-smoke-height"></span></div>
-                <input type="range" id="sl-smoke-height" min="0.2" max="1.6" step="0.04" value="${SMOG_DEFAULTS.height}" />
-              </div>
             </div>
           </details>
         </div>
@@ -464,9 +445,6 @@ export class GameHUD {
       });
     };
 
-    bindSlider('#sl-smoke-density', '#val-smoke-density', (v) => v.toFixed(2), (v) => cb.onSmokeChange('density', v));
-    bindSlider('#sl-smoke-speed', '#val-smoke-speed', (v) => `${v.toFixed(2)}x`, (v) => cb.onSmokeChange('speed', v));
-    bindSlider('#sl-smoke-height', '#val-smoke-height', (v) => `${v.toFixed(2)}m`, (v) => cb.onSmokeChange('height', v));
     bindSlider('#sl-chip-kick', '#val-chip-kick', (v) => v.toFixed(1), (v) => cb.onTuningChange('chipKick', v));
     bindSlider('#sl-chip-lift', '#val-chip-lift', (v) => `${Math.round(v)}`, (v) => cb.onTuningChange('chipLift', v));
     bindSlider('#sl-chip-cap', '#val-chip-cap', (v) => `${v.toFixed(1)}m`, (v) => cb.onTuningChange('chipCeiling', v));

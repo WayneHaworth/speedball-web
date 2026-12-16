@@ -197,11 +197,6 @@ async function bootstrap(): Promise<void> {
     onFloodTrackToggle: (enabled) => {
       arena.floodTrackBall = enabled;
     },
-    onSmokeChange: (key, val) => {
-      if (key === 'density') arena.smokeDensity = val;
-      else if (key === 'speed') arena.smokeSpeed = val;
-      else if (key === 'height') arena.smokeHeight = val;
-    },
     onTuningChange: (key, val) => {
       if (key === 'deadzone') padDeadzone = val;
       else if (key === 'camLookAhead') cameraRig.lookAheadScale = val;
