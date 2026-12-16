@@ -349,7 +349,8 @@ export class DeckFloor {
       const cx = S * 0.5 + (rng() - 0.5) * S * 0.25;
       const cy = S * 0.5 + (rng() - 0.5) * S * 0.25;
       const len = S * (0.15 + rng() * 0.35);
-      g.strokeStyle = rng() < 0.7 ? `rgba(180,200,224,${0.04 + rng() * 0.08})` : `rgba(6,8,12,${0.06 + rng() * 0.08})`;
+      // Mostly faint dark gouges; light (bare-metal) strokes kept very weak so they don't flare under floodlights
+      g.strokeStyle = rng() < 0.25 ? `rgba(170,190,214,${0.008 + rng() * 0.014})` : `rgba(6,8,12,${0.025 + rng() * 0.035})`;
       g.lineWidth = 0.8 + rng() * 1.6;
       g.beginPath();
       g.moveTo(cx - Math.cos(ang) * len * 0.5, cy - Math.sin(ang) * len * 0.5);
