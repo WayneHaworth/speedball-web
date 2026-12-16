@@ -2,16 +2,21 @@ import type { RoomStatus } from '../net/roomClient.ts';
 import { SMOG_DEFAULTS, STEEL_DEFAULTS } from '../render/arenaDefaults.ts';
 import type { ArenaTheme, GoalStyle } from '../render/arenaScene.ts';
 import type { AnimKey } from '../render/characterRig.ts';
+import { FLOOR_STYLES, type FloorStyle } from '../render/deckFloor.ts';
 import { INDICATOR_STYLES, type IndicatorStyle } from '../render/playerIndicator.ts';
 import type { PlayerArchetype, PlayerRole } from '../sim/constants.ts';
 import type { SimSnapshot } from '../sim/types.ts';
 
 export type LocalPlayersMode = 'solo' | 'versus' | 'coop';
 
+export type GroundingOptionKey = 'keyShadow' | 'bootContact' | 'charAo' | 'floorAo' | 'footDust';
+
 export interface HudCallbacks {
   onModeSelected: (isMatch: boolean) => void;
   onLocalPlayersChange: (mode: LocalPlayersMode) => void;
   onArenaThemeSelected: (theme: ArenaTheme) => void;
+  onFloorStyleSelected: (style: FloorStyle) => void;
+  onGroundingToggle: (key: GroundingOptionKey, enabled: boolean) => void;
   onGoalStyleSelected: (style: GoalStyle) => void;
   onIndicatorStyleSelected: (style: IndicatorStyle) => void;
   onDropBall: () => void;
@@ -125,6 +130,13 @@ export class GameHUD {
           <button class="hud-btn" data-goal="cage">Steel Cage</button>
           <button class="hud-btn active" data-goal="gate">Blast Gate</button>
         </div>
+        <div class="section-title" style="margin-top:2px;">FLOOR SURFACE</div>
+        <div class="btn-row" id="floor-style-row" style="flex-wrap:wrap;">
+          ${FLOOR_STYLES.map(
+            (s) =>
+              `<button class="hud-btn${s.id === 'steel' ? ' active' : ''}" data-floor="${s.id}" style="flex:1 1 44%;">${s.label}</button>`,
+          ).join('')}
+        </div>
         <div class="section-title" style="margin-top:2px;">SELECTED INDICATOR</div>
         <div class="btn-row" id="indicator-style-row" style="flex-wrap:wrap;">
           ${INDICATOR_STYLES.map(
@@ -217,7 +229,17 @@ export class GameHUD {
       </div>
 
       <div class="hud-panel right-panel hud-hideable" id="right-panel">
-        <div class="section-title">LIGHTING STUDIO</div>
+        <div class="section-title">GROUNDING &amp; AO (1-5)</div>
+        <div class="btn-row" id="grounding-toggles" style="flex-wrap:wrap;gap:4px;">
+          <button class="hud-btn active" data-ground-opt="keyShadow" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="1. Single 2048px directional pitch shadow on keyLight">1. Key Shadow</button>
+          <button class="hud-btn active" data-ground-opt="bootContact" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="2. Bone-tracked per-boot contact ovals, torso pool & ball shadow">2. Boot Contact</button>
+          <button class="hud-btn active" data-ground-opt="charAo" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="3. Zero-cost boot-sole & armor-underside shader AO">3. Char Ground AO</button>
+          <button class="hud-btn active" data-ground-opt="floorAo" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="4. Zero-cost analytic floor AO under walls, domes, players & ball">4. Floor Contact AO</button>
+          <button class="hud-btn active" data-ground-opt="footDust" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="5. Subtle sprint foot-plant & dive-slide scuff dust">5. Footstep Dust</button>
+          <button class="hud-btn" id="btn-ground-all" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="Toggle all 5 grounding effects off or on at once for A/B comparison">All OFF</button>
+        </div>
+
+        <div class="section-title" style="margin-top:4px;">LIGHTING STUDIO</div>
         <div class="slider-row">
           <div class="slider-head"><span>Ambient Fill</span><span id="val-ambient">0.90</span></div>
           <input type="range" id="sl-ambient" min="0" max="2" step="0.05" value="0.90" />
@@ -270,8 +292,8 @@ export class GameHUD {
           <input type="range" id="sl-ao" min="0" max="1.0" step="0.05" value="${STEEL_DEFAULTS.cavityAo}" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Steel Roughness</span><span id="val-rough"></span></div>
-          <input type="range" id="sl-rough" min="0.45" max="2.20" step="0.05" value="${STEEL_DEFAULTS.roughScale}" />
+          <div class="slider-head"><span>Floor Roughness</span><span id="val-rough"></span></div>
+          <input type="range" id="sl-rough" min="0.20" max="2.20" step="0.05" value="${STEEL_DEFAULTS.roughScale}" />
         </div>
 
         <div class="section-title" style="margin-top:4px;">DECK DETAIL</div>
@@ -372,6 +394,15 @@ export class GameHUD {
         btn.classList.add('active');
         goalStyleRow.style.display = theme === 'open' ? 'grid' : 'none';
         cb.onArenaThemeSelected(theme);
+      });
+    });
+
+    const floorBtns = this.root.querySelectorAll<HTMLButtonElement>('[data-floor]');
+    floorBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        floorBtns.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        cb.onFloorStyleSelected(btn.dataset.floor as FloorStyle);
       });
     });
 
@@ -519,6 +550,34 @@ export class GameHUD {
     });
 
     this.toggleBtn.addEventListener('click', () => this.toggleUI());
+
+    // Live A/B toggles for the 5 zero-cost Grounding & AO features
+    const groundBtns = Array.from(
+      this.root.querySelectorAll<HTMLButtonElement>('#grounding-toggles button[data-ground-opt]'),
+    );
+    const btnGroundAll = this.root.querySelector<HTMLButtonElement>('#btn-ground-all')!;
+    const syncGroundAllLabel = () => {
+      const anyOn = groundBtns.some((b) => b.classList.contains('active'));
+      btnGroundAll.textContent = anyOn ? 'All OFF' : 'All ON';
+    };
+    groundBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.groundOpt as GroundingOptionKey;
+        const next = !btn.classList.contains('active');
+        btn.classList.toggle('active', next);
+        cb.onGroundingToggle(key, next);
+        syncGroundAllLabel();
+      });
+    });
+    btnGroundAll.addEventListener('click', () => {
+      const anyOn = groundBtns.some((b) => b.classList.contains('active'));
+      const next = !anyOn;
+      groundBtns.forEach((btn) => {
+        btn.classList.toggle('active', next);
+        cb.onGroundingToggle(btn.dataset.groundOpt as GroundingOptionKey, next);
+      });
+      syncGroundAllLabel();
+    });
   }
 
   setLoading(msg: string | null): void {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
-import { exp, normalWorld, positionWorld, smoothstep, uniform, uv } from 'three/tsl';
+import { exp, float, mix, normalWorld, positionWorld, smoothstep, uniform, uv } from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -555,6 +555,18 @@ export class PlayerRigView {
   private aimConeRight: THREE.Line;
   private passTargetRing: THREE.Mesh;
 
+  // Shared live toggle uniform for character boot-sole & underside shader AO (0 = off, 1 = on)
+  private static readonly charGroundAoEnabled = uniform(1);
+  private static bootContactEnabled = true;
+
+  static setCharGroundAoEnabled(enabled: boolean): void {
+    PlayerRigView.charGroundAoEnabled.value = enabled ? 1 : 0;
+  }
+
+  static setBootContactEnabled(enabled: boolean): void {
+    PlayerRigView.bootContactEnabled = enabled;
+  }
+
   // Bone-tracked per-boot contact AO & torso ambient pool (zero-cost grounding!)
   private contactGroup = new THREE.Group();
   private leftFootBone: THREE.Bone | null = null;
@@ -632,7 +644,7 @@ export class PlayerRigView {
           // Zero-cost ground-contact AO on boot soles/ankles (0.0m -> 0.34m) + soft underside ambient occlusion
           const groundAo = smoothstep(0.0, 0.34, positionWorld.y).mul(0.56).add(0.44);
           const hemiAo = smoothstep(-0.65, 0.35, normalWorld.y).mul(0.24).add(0.76);
-          mat.aoNode = groundAo.mul(hemiAo);
+          mat.aoNode = mix(float(1), groundAo.mul(hemiAo), PlayerRigView.charGroundAoEnabled);
 
           mesh.material = mat;
           this.bodyMats.push(mat);
@@ -876,6 +888,7 @@ export class PlayerRigView {
     onFootDust?: (x: number, z: number, vx: number, vz: number, scale: number, count?: number) => void,
   ): void {
     this.root.updateMatrixWorld(true);
+    this.contactGroup.visible = PlayerRigView.bootContactEnabled;
     const isBrawler = this.archetype === 'brawler';
     const isDivingOrDown = state.tackleTimer > 0 || state.stunTimer > 0;
 

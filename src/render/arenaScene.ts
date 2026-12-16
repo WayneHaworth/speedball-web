@@ -31,7 +31,7 @@ import {
 } from '../sim/constants.ts';
 import type { BallState, PlayerState, SimEvent } from '../sim/types.ts';
 import { SHOW_LEGACY_STANDS, SMOG_DEFAULTS, STEEL_DEFAULTS } from './arenaDefaults.ts';
-import { DeckFloor } from './deckFloor.ts';
+import { DeckFloor, type FloorStyle } from './deckFloor.ts';
 import { HarborArena } from './harborArena.ts';
 import {
   buildArmoredOpenCurbs,
@@ -123,6 +123,7 @@ export class ArenaScene {
   private smokeTex: THREE.CanvasTexture;
   private ballShadowMesh!: THREE.Mesh;
   private ballShadowStrength = uniform(0.75);
+  private footDustEnabled = true;
   private footDust: FootDustPuff[] = [];
   private dustGeo = new THREE.PlaneGeometry(1, 1);
   private sparks: SparkParticle[] = [];
@@ -649,7 +650,7 @@ export class ArenaScene {
   }
 
   spawnFootDust(x: number, z: number, vx = 0, vz = 0, scale = 0.42, count = 2): void {
-    if (this.footDust.length > 48) return;
+    if (!this.footDustEnabled || this.footDust.length > 48) return;
     for (let i = 0; i < count; i++) {
       const mat = new THREE.MeshBasicMaterial({
         map: this.smokeTex,
@@ -929,6 +930,29 @@ export class ArenaScene {
     this.keyLight.intensity = val;
   }
 
+  setKeyShadowEnabled(enabled: boolean): void {
+    this.keyLight.castShadow = enabled;
+  }
+
+  setBallContactShadowEnabled(enabled: boolean): void {
+    this.ballShadowMesh.visible = enabled;
+  }
+
+  setFloorContactAoEnabled(enabled: boolean): void {
+    this.deck.contactAoEnabled.value = enabled ? 1 : 0;
+  }
+
+  setFootDustEnabled(enabled: boolean): void {
+    this.footDustEnabled = enabled;
+    if (!enabled) {
+      for (const fp of this.footDust) {
+        this.group.remove(fp.mesh);
+        fp.mat.dispose();
+      }
+      this.footDust.length = 0;
+    }
+  }
+
   setPomDepth(val: number): void {
     this.pomDepthUniform.value = val;
   }
@@ -975,6 +999,28 @@ export class ArenaScene {
 
   setCavityAO(val: number): void {
     this.cavityAoUniform.value = val;
+  }
+
+  setFloorStyle(style: FloorStyle): void {
+    this.deck.setStyle(style);
+    const apronMat = this.apronMesh.material as THREE.MeshStandardMaterial;
+    if (style === 'steel') {
+      apronMat.color.setHex(0x141b26);
+      apronMat.metalness = 0.6;
+      apronMat.roughness = 0.55;
+    } else if (style === 'vinyl') {
+      apronMat.color.setHex(0x152234);
+      apronMat.metalness = 0.05;
+      apronMat.roughness = 0.48;
+    } else if (style === 'composite') {
+      apronMat.color.setHex(0x203044);
+      apronMat.metalness = 0.1;
+      apronMat.roughness = 0.54;
+    } else {
+      apronMat.color.setHex(0x10141f);
+      apronMat.metalness = 0.06;
+      apronMat.roughness = 0.44;
+    }
   }
 
   setFloorRoughness(val: number): void {

@@ -141,6 +141,18 @@ async function bootstrap(): Promise<void> {
     onArenaThemeSelected: (theme) => {
       arena.setArenaTheme(theme);
     },
+    onFloorStyleSelected: (style) => {
+      arena.setFloorStyle(style);
+    },
+    onGroundingToggle: (key, enabled) => {
+      if (key === 'keyShadow') arena.setKeyShadowEnabled(enabled);
+      else if (key === 'bootContact') {
+        PlayerRigView.setBootContactEnabled(enabled);
+        arena.setBallContactShadowEnabled(enabled);
+      } else if (key === 'charAo') PlayerRigView.setCharGroundAoEnabled(enabled);
+      else if (key === 'floorAo') arena.setFloorContactAoEnabled(enabled);
+      else if (key === 'footDust') arena.setFootDustEnabled(enabled);
+    },
     onGoalStyleSelected: (style) => {
       arena.setGoalStyle(style);
     },
