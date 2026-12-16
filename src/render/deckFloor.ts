@@ -36,8 +36,8 @@ type AnyNode = any; // TSL node types change as we chain operations; keep reassi
 export type FloorStyle = 'vinyl' | 'neo';
 
 export const FLOOR_STYLES: readonly { id: FloorStyle; label: string }[] = [
-  { id: 'vinyl', label: 'Pro Vinyl' },
   { id: 'neo', label: 'Neo Court' },
+  { id: 'vinyl', label: 'Pro Vinyl' },
 ];
 
 export interface DeckUniforms {
@@ -157,7 +157,7 @@ export class DeckFloor {
   /** Live toggle (0 = off, 1 = on) for zero-cost analytic floor contact AO across all floor styles. */
   readonly contactAoEnabled = uniform(1);
 
-  private style: FloorStyle = 'vinyl';
+  private style: FloorStyle = 'neo';
   private floorMesh: THREE.Mesh;
   private materials: Record<FloorStyle, MeshStandardNodeMaterial>;
   private microTex: THREE.DataTexture;

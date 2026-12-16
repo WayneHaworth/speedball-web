@@ -137,7 +137,7 @@ export class GameHUD {
             <div class="btn-row" id="floor-style-row">
               ${FLOOR_STYLES.map(
                 (s) =>
-                  `<button class="hud-btn${s.id === 'vinyl' ? ' active' : ''}" data-floor="${s.id}">${s.label}</button>`,
+                  `<button class="hud-btn${s.id === 'neo' ? ' active' : ''}" data-floor="${s.id}">${s.label}</button>`,
               ).join('')}
             </div>
           </div>

@@ -206,10 +206,10 @@ export class ArenaScene {
     });
     this.group.add(this.deck.group);
 
-    // Outer perimeter apron (matched to Pro Vinyl default)
+    // Outer perimeter apron (matched to Neo Court default)
     this.apronMesh = new THREE.Mesh(
       new THREE.BoxGeometry(PITCH_HALF_W * 2 + 12, 0.6, PITCH_HALF_L * 2 + 14),
-      new THREE.MeshStandardMaterial({ color: 0x152234, metalness: 0.05, roughness: 0.48 }),
+      new THREE.MeshStandardMaterial({ color: 0x10141f, metalness: 0.06, roughness: 0.44 }),
     );
     this.apronMesh.position.y = -0.31;
     this.apronMesh.receiveShadow = true;
