@@ -203,7 +203,7 @@ export class GameHUD {
               <div class="slider-head"><span>Volley Power Boost</span><span id="val-volley-boost">1.22x</span></div>
               <input type="range" id="sl-volley-boost" min="1.0" max="1.6" step="0.02" value="1.22" />
             </div>
-            <button class="hud-btn active" id="btn-volley-smart" title="Smart auto-buffers volleys on incoming balls AND allows LT/Q override; toggle off for LT/Q-only">Volley: Smart + LT/Q</button>
+            <button class="hud-btn" id="btn-volley-smart" title="LT/Q-only keeps A/Space/RT strictly for Dive/Slide Scoop; toggle on for Smart auto-volley on incoming balls">Volley: LT/Q Override Only</button>
           </div>
         </details>
 
@@ -468,7 +468,7 @@ export class GameHUD {
     bindSlider('#sl-cam-lead', '#val-cam-lead', (v) => `${v.toFixed(2)}x`, (v) => cb.onTuningChange('camLookAhead', v));
     bindSlider('#sl-volley-boost', '#val-volley-boost', (v) => `${v.toFixed(2)}x`, (v) => cb.onTuningChange('volleySpeedBoost', v));
 
-    let volleySmart = true;
+    let volleySmart = false;
     const btnVolleySmart = this.root.querySelector<HTMLButtonElement>('#btn-volley-smart')!;
     btnVolleySmart.addEventListener('click', () => {
       volleySmart = !volleySmart;

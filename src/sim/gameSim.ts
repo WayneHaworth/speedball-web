@@ -61,7 +61,7 @@ export const TUNING = {
   /** Speed multiplier on timed volleys (Perfect / Air volleys get an extra +8% kick on top!) */
   volleySpeedBoost: 1.22,
   /** When true, pressing Shoot near an incoming loose ball auto-buffers a volley even without holding LT */
-  volleySmartAuto: true,
+  volleySmartAuto: false,
 };
 
 /**
