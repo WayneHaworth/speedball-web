@@ -682,11 +682,13 @@ export class ArenaScene {
     _starOwners: number[],
     events: SimEvent[],
     players: PlayerState[] = [],
+    activePlayerId = -1,
   ): void {
     this.time += dt;
 
-    // Update zero-cost analytic floor sky-occlusion under players & ball
+    // Update zero-cost analytic floor sky-occlusion & foreground camera cutaway sightlines
     this.deck.setOccluders(players, ball);
+    this.harborArena.setCutawayTargets(ball, players, activePlayerId);
 
     // Scroll stadium LED ribbon
     this.ledTex.offset.x = (this.time * 0.12) % 1;

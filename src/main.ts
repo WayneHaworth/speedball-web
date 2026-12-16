@@ -785,9 +785,9 @@ async function bootstrap(): Promise<void> {
       );
     }
 
-    // Update Arena, Ball, Lighting, Smog, Sparks & Live Diegetic Goal Scoreboard
+    // Update Arena, Ball, Lighting, Sparks & Foreground Goal/Wall Cutaway Targets
     arena.setScoreboard(renderSnap.scoreBlue, renderSnap.scoreRed);
-    arena.update(dt, renderSnap.ball, renderSnap.domeHits, renderSnap.starOwners, frameEvents, renderSnap.players);
+    arena.update(dt, renderSnap.ball, renderSnap.domeHits, renderSnap.starOwners, frameEvents, renderSnap.players, localPlayer.id);
 
     // Gamepad Right Stick camera orbit/pitch + D-Pad Up/Down zoom + R3 click reset (silky per-frame!)
     const activePads = getActiveGamepads();

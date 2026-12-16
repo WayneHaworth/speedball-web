@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import {
-  abs, color, float, fwidth, min, mix, mx_noise_float, normalView, positionViewDirection,
-  positionWorld, smoothstep, uv, vec3,
+  abs, cameraPosition, clamp, color, dot, float, fract, fwidth, int, length, max, min, mix,
+  mx_noise_float, normalView, positionViewDirection, positionWorld, screenCoordinate,
+  smoothstep, uniformArray, uv, vec2, vec3,
 } from 'three/tsl';
 import { SHOW_GRANDSTAND } from './arenaDefaults.ts';
 import { Grandstand } from './grandstand.ts';
@@ -12,8 +13,59 @@ import {
   PITCH_HALF_L,
   PITCH_HALF_W,
 } from '../sim/constants.ts';
+import type { BallState, PlayerState } from '../sim/types.ts';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyNode = any;
 
 const ASSET_BASE = import.meta.env.BASE_URL;
+const MAX_CUT_TARGETS = 4; // ball, active player, blue keeper, red keeper
+
+/**
+ * Builds the shared WebGPU TSL foreground camera cutaway mask + Interleaved Gradient Noise dither.
+ * Any wall/goal/glass fragment strictly between the camera and a tracked target (ball, active player,
+ * or either keeper) smoothly dithers open above the 18cm floor curb so keepers & creases stay 100% visible.
+ */
+function buildCutawayNodes(cutTargets: THREE.Vector4[]): {
+  keepAlpha: AnyNode;
+  ditherThreshold: AnyNode;
+  rimGlow: AnyNode;
+} {
+  const cutArr = uniformArray(cutTargets, 'vec4');
+  const p = positionWorld;
+  let keepAlpha: AnyNode = float(1.0);
+
+  for (let i = 0; i < MAX_CUT_TARGETS; i++) {
+    const tgt = cutArr.element(int(i));
+    const seg = tgt.xyz.sub(cameraPosition);
+    const segLen2 = max(dot(seg, seg), float(0.001));
+    const toFrag = p.sub(cameraPosition);
+    const t = dot(toFrag, seg).div(segLen2);
+    // Cut ONLY fragments strictly in front of the target along the camera sightline
+    const inFront = smoothstep(0.02, 0.09, t).mul(smoothstep(0.99, 0.91, t));
+    const active = smoothstep(0.05, 0.25, tgt.w);
+    const closest = cameraPosition.add(seg.mul(clamp(t, 0.0, 1.0)));
+    const dPerp = length(p.sub(closest));
+    const hole = smoothstep(tgt.w.sub(1.35), tgt.w.add(0.55), dPerp);
+    keepAlpha = min(keepAlpha, mix(float(1.0), hole, inFront.mul(active)));
+  }
+
+  // Keep the bottom 18cm floor curb / goal-line threshold solid for spatial grounding!
+  const aboveCurb = smoothstep(0.14, 0.30, p.y);
+  keepAlpha = mix(float(1.0), keepAlpha, aboveCurb);
+
+  // Jimenez 2014 Interleaved Gradient Noise (ultra-fine AAA screen-space dither)
+  const ign = fract(
+    float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))),
+  );
+  const ditherThreshold = ign.mul(0.98).add(0.01);
+
+  // Subtle futuristic cyan holo scan-rim right along the cutaway feather border
+  const rimBand = smoothstep(0.04, 0.30, keepAlpha).mul(smoothstep(0.86, 0.44, keepAlpha));
+  const rimGlow = color(0x4be6ff).mul(rimBand.mul(0.65));
+
+  return { keepAlpha, ditherThreshold, rimGlow };
+}
 
 // The anchors match the shoe centres in scripts/build_harbor_wall_kit.py.
 // Distances are measured from the inside corner, not from the back of the boards.
@@ -23,7 +75,7 @@ const CHANNEL_OFFSET = 0.74;
 const CHANNEL_Y = 1.90;
 const SIDE_RUN = PITCH_HALF_L - CORNER_RETURN;
 
-function buildGlass(parent: THREE.Group): void {
+function buildGlass(parent: THREE.Group, cutTargets: THREE.Vector4[]): void {
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -86,9 +138,10 @@ function buildGlass(parent: THREE.Group): void {
   const glow = dist.mul(-0.44).exp();
   const grazing = abs(normalView.dot(positionViewDirection)).oneMinus().pow(3);
   const tint = float(0.085).add(st.y.mul(0.015)).add(grazing.mul(0.058));
-  glass.opacityNode = mix(tint.add(glow.mul(0.23)), float(0.96), line);
+  const { keepAlpha } = buildCutawayNodes(cutTargets);
+  glass.opacityNode = mix(tint.add(glow.mul(0.23)), float(0.96), line).mul(keepAlpha);
   glass.emissiveNode = color(0x71afff).mul(0.42).add(color(0x52e3ff).mul(glow.mul(0.44)))
-    .add(color(0xcafaff).mul(line.mul(1.65)));
+    .add(color(0xcafaff).mul(line.mul(1.65))).mul(keepAlpha);
 
   const screen = new THREE.Mesh(geometry, glass);
   screen.name = 'Harbor glass';
@@ -98,7 +151,8 @@ function buildGlass(parent: THREE.Group): void {
 
 // Keep the existing stadium lights and reflections. Add only the small-scale
 // contact shading and LED spill that the pitch-wide shadow maps cannot resolve.
-function finishBoards(model: THREE.Object3D): void {
+function finishBoards(model: THREE.Object3D, cutTargets: THREE.Vector4[]): void {
+  const { keepAlpha, ditherThreshold, rimGlow } = buildCutawayNodes(cutTargets);
   const p = positionWorld;
   const side = abs(p.x);
   const end = abs(p.z);
@@ -125,7 +179,6 @@ function finishBoards(model: THREE.Object3D): void {
     // Thin coplanar layers would otherwise self-shadow under the floodlights.
     obj.castShadow = src.name === 'Satin steel';
     obj.receiveShadow = !led;
-    if (!(paint || base || rail || led || clamp || intake)) return;
 
     const mat = paint || clamp
       ? new MeshPhysicalNodeMaterial({ clearcoat: 0.14, clearcoatRoughness: 0.38 })
@@ -134,6 +187,8 @@ function finishBoards(model: THREE.Object3D): void {
     mat.color.copy(src.color);
     mat.metalness = src.metalness;
     mat.roughness = src.roughness;
+    mat.opacityNode = keepAlpha;
+    mat.alphaTestNode = ditherThreshold;
     if (paint || base) {
       const edge = abs(p.y.sub(0.786)).mul(-24).exp().mul(0.28).oneMinus();
       const shade = contact.mul(edge);
@@ -163,19 +218,62 @@ function finishBoards(model: THREE.Object3D): void {
     }
     if (base || rail) {
       const visible = smoothstep(0.0, 0.085, gap);
-      mat.emissiveNode = vec3(0.136, 0.004, 0.008).mul(spill).mul(visible);
+      mat.emissiveNode = vec3(0.136, 0.004, 0.008).mul(spill).mul(visible).add(rimGlow);
     } else if (led) {
       const core = smoothstep(0.0, 0.04, lightDistance).oneMinus();
-      mat.emissiveNode = vec3(1.6, 0.025, 0.038).add(vec3(2.4, 0.20, 0.14).mul(core));
+      mat.emissiveNode = vec3(1.6, 0.025, 0.038).add(vec3(2.4, 0.20, 0.14).mul(core)).add(rimGlow);
     } else if (intake) {
       const bounce = smoothstep(0.96, 1.23, p.y).oneMinus();
-      mat.emissiveNode = vec3(0.026, 0.024, 0.033).mul(bounce);
+      mat.emissiveNode = vec3(0.026, 0.024, 0.033).mul(bounce).add(rimGlow);
     } else if (clamp) {
       const boltDist = min(abs(p.y.sub(0.666)), abs(p.y.sub(1.626)));
       const collar = boltDist.pow(2).add(along.pow(2)).sqrt();
       mat.colorNode = color(src.color).mul(smoothstep(0.05, 0.175, collar).mul(0.45).add(0.55));
+      mat.emissiveNode = rimGlow;
+    } else {
+      mat.emissiveNode = rimGlow;
     }
     obj.material = mat;
+  });
+}
+
+function finishGoal(model: THREE.Object3D, isSouthBlue: boolean, cutTargets: THREE.Vector4[]): void {
+  const { keepAlpha, ditherThreshold, rimGlow } = buildCutawayNodes(cutTargets);
+  model.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const m = obj as THREE.Mesh;
+    m.castShadow = true;
+    m.receiveShadow = true;
+    const orig = m.material as THREE.MeshStandardMaterial;
+    if (!orig) return;
+
+    const mat = new MeshStandardNodeMaterial();
+    mat.name = orig.name;
+    mat.color.copy(orig.color);
+    mat.metalness = orig.metalness;
+    mat.roughness = orig.roughness;
+    mat.map = orig.map;
+    mat.normalMap = orig.normalMap;
+    mat.opacityNode = keepAlpha;
+    mat.alphaTestNode = ditherThreshold;
+
+    let baseEmissive: AnyNode | null = null;
+    if (orig.name === 'HarborBanner' && isSouthBlue) {
+      mat.color.setHex(0x2878e8);
+    } else if (orig.name === 'HarborGoalBack' && isSouthBlue) {
+      mat.color.setHex(0x13284a);
+    } else if (orig.name === 'HarborRedLED') {
+      if (isSouthBlue) {
+        mat.color.setHex(0x4cc4ff);
+        baseEmissive = color(0x38b6ff).mul(4.2);
+      } else {
+        mat.color.setHex(0xff3844);
+        baseEmissive = color(0xff2a38).mul(4.2);
+      }
+    }
+
+    mat.emissiveNode = baseEmissive ? baseEmissive.add(rimGlow) : rimGlow;
+    m.material = mat;
   });
 }
 
@@ -183,6 +281,10 @@ export class HarborArena {
   readonly group = new THREE.Group();
 
   readonly grandstand = SHOW_GRANDSTAND ? new Grandstand() : null;
+  private readonly cutTargets: THREE.Vector4[] = Array.from(
+    { length: MAX_CUT_TARGETS },
+    () => new THREE.Vector4(0, 1, 0, 0),
+  );
 
   constructor(parent: THREE.Group) {
     parent.add(this.group);
@@ -190,6 +292,35 @@ export class HarborArena {
 
     if (this.grandstand) this.group.add(this.grandstand);
     void this.loadBlenderWallKit();
+  }
+
+  /** Updates the 4 world-space cutaway sightline targets (ball, active human, Blue GK, Red GK). */
+  setCutawayTargets(ball: BallState, players: PlayerState[], activePlayerId = -1): void {
+    // 0: Ball (never lost behind near walls/goals)
+    this.cutTargets[0].set(ball.x, Math.max(0.5, ball.y + 0.35), ball.z, 3.8);
+
+    // 1: Controlled human player
+    const activeP = players.find((p) => p.id === activePlayerId) ?? players[0];
+    if (activeP) {
+      this.cutTargets[1].set(activeP.x, 1.0, activeP.z, 3.6);
+    } else {
+      this.cutTargets[1].set(0, 1, 0, 0);
+    }
+
+    // 2: Blue Keeper (South Goal) & 3: Red Keeper (North Goal) — generous cutaway window for keeper & crease!
+    const blueGK = players.find((p) => p.team === 0 && p.role === 'keeper');
+    if (blueGK) {
+      this.cutTargets[2].set(blueGK.x, 1.0, blueGK.z, 5.6);
+    } else {
+      this.cutTargets[2].set(0, 1.0, PITCH_HALF_L - 2.0, 5.6);
+    }
+
+    const redGK = players.find((p) => p.team === 1 && p.role === 'keeper');
+    if (redGK) {
+      this.cutTargets[3].set(redGK.x, 1.0, redGK.z, 5.6);
+    } else {
+      this.cutTargets[3].set(0, 1.0, -(PITCH_HALF_L - 2.0), 5.6);
+    }
   }
 
   // Retained for clean ArenaScene API compatibility (no boxy scoreboard blocking the goal arch!)
@@ -206,20 +337,9 @@ export class HarborArena {
         loader.loadAsync(`${ASSET_BASE}assets/models/goal_harbor.glb`),
       ]);
 
-      const prepModel = (root: THREE.Object3D) => {
-        root.traverse((obj) => {
-          if ((obj as THREE.Mesh).isMesh) {
-            const m = obj as THREE.Mesh;
-            m.castShadow = true;
-            m.receiveShadow = true;
-          }
-        });
-      };
-
-      finishBoards(straightGltf.scene);
-      finishBoards(cornerGltf.scene);
-      prepModel(goalGltf.scene);
-      buildGlass(this.group);
+      finishBoards(straightGltf.scene, this.cutTargets);
+      finishBoards(cornerGltf.scene, this.cutTargets);
+      buildGlass(this.group, this.cutTargets);
 
       // Build the perimeter with rotations only. Each end model contains
       // the two chamfers and the boards either side of the goal opening.
@@ -238,46 +358,13 @@ export class HarborArena {
       const northGoal = goalGltf.scene.clone(true);
       northGoal.position.set(0, 0, -PITCH_HALF_L);
       northGoal.rotation.y = Math.PI;
-      northGoal.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = obj as THREE.Mesh;
-          const orig = m.material as THREE.MeshStandardMaterial;
-          if (orig && orig.name === 'HarborRedLED') {
-            const lm = orig.clone();
-            lm.color.setHex(0xff3844);
-            lm.emissive.setHex(0xff2a38);
-            lm.emissiveIntensity = 4.2;
-            m.material = lm;
-          }
-        }
-      });
+      finishGoal(northGoal, false, this.cutTargets);
       this.group.add(northGoal);
 
       const southGoal = goalGltf.scene.clone(true);
       southGoal.position.set(0, 0, PITCH_HALF_L);
       southGoal.rotation.y = 0;
-      southGoal.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = obj as THREE.Mesh;
-          const orig = m.material as THREE.MeshStandardMaterial;
-          if (!orig) return;
-          if (orig.name === 'HarborBanner') {
-            const bm = orig.clone();
-            bm.color.setHex(0x2878e8);
-            m.material = bm;
-          } else if (orig.name === 'HarborGoalBack') {
-            const sm = orig.clone();
-            sm.color.setHex(0x13284a);
-            m.material = sm;
-          } else if (orig.name === 'HarborRedLED') {
-            const lm = orig.clone();
-            lm.color.setHex(0x4cc4ff);
-            lm.emissive.setHex(0x38b6ff);
-            lm.emissiveIntensity = 4.2;
-            m.material = lm;
-          }
-        }
-      });
+      finishGoal(southGoal, true, this.cutTargets);
       this.group.add(southGoal);
     } catch (err) {
       console.error('[ProArena] Failed to load Blender wall kit GLBs:', err);
