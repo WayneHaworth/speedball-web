@@ -1,5 +1,5 @@
 import type { RoomStatus } from '../net/roomClient.ts';
-import type { GoalStyle } from '../render/arenaScene.ts';
+import type { ArenaTheme, GoalStyle } from '../render/arenaScene.ts';
 import type { AnimKey } from '../render/characterRig.ts';
 import { INDICATOR_STYLES, type IndicatorStyle } from '../render/playerIndicator.ts';
 import type { PlayerArchetype, PlayerRole } from '../sim/constants.ts';
@@ -10,7 +10,7 @@ export type LocalPlayersMode = 'solo' | 'versus' | 'coop';
 export interface HudCallbacks {
   onModeSelected: (isMatch: boolean) => void;
   onLocalPlayersChange: (mode: LocalPlayersMode) => void;
-  onArenaStyleSelected: (openPitch: boolean) => void;
+  onArenaThemeSelected: (theme: ArenaTheme) => void;
   onGoalStyleSelected: (style: GoalStyle) => void;
   onIndicatorStyleSelected: (style: IndicatorStyle) => void;
   onDropBall: () => void;
@@ -114,9 +114,10 @@ export class GameHUD {
           <button class="hud-btn" data-local-p="versus">2P Versus</button>
           <button class="hud-btn" data-local-p="coop">2P Co-op</button>
         </div>
-        <div class="btn-row">
-          <button class="hud-btn" id="btn-open-pitch">Open Pitch</button>
-          <button class="hud-btn active" id="btn-indoor-arena">Glass Rink</button>
+        <div class="btn-grid" id="arena-theme-row">
+          <button class="hud-btn active" data-arena="harbor">Harbor</button>
+          <button class="hud-btn" data-arena="rink">Glass Rink</button>
+          <button class="hud-btn" data-arena="open">Open Pitch</button>
         </div>
         <div class="btn-grid" id="goal-style-row" style="display:none;">
           <button class="hud-btn" data-goal="hex">Hex Gate</button>
@@ -361,20 +362,16 @@ export class GameHUD {
       });
     });
 
-    const btnOpen = this.root.querySelector<HTMLButtonElement>('#btn-open-pitch')!;
-    const btnIndoor = this.root.querySelector<HTMLButtonElement>('#btn-indoor-arena')!;
     const goalStyleRow = this.root.querySelector<HTMLElement>('#goal-style-row')!;
-    btnOpen.addEventListener('click', () => {
-      btnOpen.classList.add('active');
-      btnIndoor.classList.remove('active');
-      goalStyleRow.style.display = 'grid';
-      cb.onArenaStyleSelected(true);
-    });
-    btnIndoor.addEventListener('click', () => {
-      btnIndoor.classList.add('active');
-      btnOpen.classList.remove('active');
-      goalStyleRow.style.display = 'none';
-      cb.onArenaStyleSelected(false);
+    const arenaBtns = this.root.querySelectorAll<HTMLButtonElement>('[data-arena]');
+    arenaBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const theme = btn.dataset.arena as ArenaTheme;
+        arenaBtns.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        goalStyleRow.style.display = theme === 'open' ? 'grid' : 'none';
+        cb.onArenaThemeSelected(theme);
+      });
     });
 
     const goalBtns = this.root.querySelectorAll<HTMLButtonElement>('[data-goal]');

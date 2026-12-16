@@ -138,8 +138,8 @@ async function bootstrap(): Promise<void> {
       }
       hud.setLocalPlayersMode(local2pMode, lastDetectedPadCount);
     },
-    onArenaStyleSelected: (openPitch) => {
-      arena.setOpenPitch(openPitch);
+    onArenaThemeSelected: (theme) => {
+      arena.setArenaTheme(theme);
     },
     onGoalStyleSelected: (style) => {
       arena.setGoalStyle(style);
@@ -742,7 +742,8 @@ async function bootstrap(): Promise<void> {
       );
     }
 
-    // Update Arena, Ball, Lighting, Smog & Sparks
+    // Update Arena, Ball, Lighting, Smog, Sparks & Live Diegetic Goal Scoreboard
+    arena.setScoreboard(renderSnap.scoreBlue, renderSnap.scoreRed);
     arena.update(dt, renderSnap.ball, renderSnap.domeHits, renderSnap.starOwners, frameEvents);
 
     // Update Broadcast Camera (ball-primary with directional look-ahead + subtle 1P/2P auto-zoom)

@@ -31,6 +31,7 @@ import {
 } from '../sim/constants.ts';
 import type { BallState, SimEvent } from '../sim/types.ts';
 import { DeckFloor } from './deckFloor.ts';
+import { HarborArena } from './harborArena.ts';
 import {
   buildArmoredOpenCurbs,
   buildConceptBGlassRink,
@@ -48,6 +49,7 @@ import {
 } from './textures.ts';
 
 export type GoalStyle = 'hex' | 'cage' | 'gate';
+export type ArenaTheme = 'harbor' | 'rink' | 'open';
 
 interface DomeVisual {
   group: THREE.Group;
@@ -94,7 +96,11 @@ export class ArenaScene {
   private starMats: THREE.MeshStandardMaterial[] = [];
   private warpDiscs: THREE.Mesh[] = [];
   private indoorWallsGroup = new THREE.Group();
+  private stadiumBowlGroup = new THREE.Group();
   private openPitchGroup = new THREE.Group();
+  private harborArena!: HarborArena;
+  private sceneRef: THREE.Scene;
+  private apronMesh!: THREE.Mesh;
   private goalHexGroups: THREE.Group[] = [];
   private goalCageGroups: THREE.Group[] = [];
   private goalGateGroups: THREE.Group[] = [];
@@ -131,6 +137,7 @@ export class ArenaScene {
   private time = 0;
 
   constructor(scene: THREE.Scene) {
+    this.sceneRef = scene;
     scene.add(this.group);
     scene.background = new THREE.Color(0x0b1119);
     scene.fog = new THREE.FogExp2(0x182230, 0.0065);
@@ -194,23 +201,25 @@ export class ArenaScene {
     });
     this.group.add(this.deck.group);
 
-    // Outer dark steel apron
-    const apron = new THREE.Mesh(
+    // Outer dark steel apron (for indoor / open modes)
+    this.apronMesh = new THREE.Mesh(
       new THREE.BoxGeometry(PITCH_HALF_W * 2 + 12, 0.6, PITCH_HALF_L * 2 + 14),
       new THREE.MeshStandardMaterial({ color: 0x141b26, metalness: 0.6, roughness: 0.55 }),
     );
-    apron.position.y = -0.31;
-    apron.receiveShadow = true;
-    this.group.add(apron);
+    this.apronMesh.position.y = -0.31;
+    this.apronMesh.receiveShadow = true;
+    this.group.add(this.apronMesh);
 
-    // 3. Concept B Pro-League Rounded Hockey-Glass Rink + Oval Stadium Bowl & Sweeping Arch Ribs!
+    // 3. Three selectable Stadiums: Sunset Harbor (Blender modular wall kit), Glass Rink (Concept B), and Open Pitch!
     this.ledTex = createLedRibbonTexture();
     this.group.add(this.indoorWallsGroup);
+    this.group.add(this.stadiumBowlGroup);
     this.group.add(this.openPitchGroup);
     this.buildWallsAndGoals();
     this.buildOpenPitchGoalsAndCurbs();
-    buildStadiumBowlAndGantries(this.group);
-    this.setOpenPitch(false);
+    buildStadiumBowlAndGantries(this.stadiumBowlGroup);
+    this.harborArena = new HarborArena(this.group);
+    this.setArenaTheme('harbor');
 
     // 4. 4 Treaded Bounce Domes + Holographic Pixel Score Counters
     this.buildBounceDomes();
@@ -468,9 +477,32 @@ export class ArenaScene {
     this.setGoalStyle(this.goalStyle);
   }
 
-  setOpenPitch(open: boolean): void {
-    this.openPitchGroup.visible = open;
-    this.indoorWallsGroup.visible = !open;
+  setArenaTheme(theme: ArenaTheme): void {
+    const isHarbor = theme === 'harbor';
+    const isRink = theme === 'rink';
+    const isOpen = theme === 'open';
+
+    this.harborArena.group.visible = isHarbor;
+    this.indoorWallsGroup.visible = isRink;
+    this.openPitchGroup.visible = isOpen;
+    this.stadiumBowlGroup.visible = !isHarbor;
+    this.apronMesh.visible = !isHarbor;
+
+    if (isHarbor) {
+      this.sceneRef.background = new THREE.Color(0x28365c);
+      this.sceneRef.fog = new THREE.FogExp2(0x464e78, 0.0028);
+      this.keyLight.color.setHex(0xffdfc2);
+      this.ambientLight.color.setHex(0xc8bce8);
+    } else {
+      this.sceneRef.background = new THREE.Color(0x0b1119);
+      this.sceneRef.fog = new THREE.FogExp2(0x182230, 0.0065);
+      this.keyLight.color.setHex(0xe6efff);
+      this.ambientLight.color.setHex(0x9db8dc);
+    }
+  }
+
+  setScoreboard(scoreBlue: number, scoreRed: number): void {
+    this.harborArena.updateScore(scoreBlue, scoreRed);
   }
 
   setGoalStyle(style: GoalStyle): void {
