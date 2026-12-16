@@ -12,6 +12,7 @@ import {
   color,
   dFdx,
   dFdy,
+  exp,
   float,
   floor,
   fract,
@@ -32,7 +33,8 @@ import {
   vec3,
   vec4,
 } from 'three/tsl';
-import { GOAL_HALF_W, PITCH_HALF_L, PITCH_HALF_W } from '../sim/constants.ts';
+import { BOUNCE_DOMES, GOAL_HALF_W, PITCH_HALF_L, PITCH_HALF_W } from '../sim/constants.ts';
+import type { BallState, PlayerState } from '../sim/types.ts';
 import { createDeckTextures, DECK_COLS, DECK_ROWS, VARIANT_BOLTS, type DeckTextures } from './deckTextures.ts';
 
 type FloatUniform = ReturnType<typeof uniform<number>>;
@@ -48,6 +50,7 @@ export interface DeckUniforms {
 
 const CELL_W = (PITCH_HALF_W * 2) / DECK_COLS;
 const CELL_H = (PITCH_HALF_L * 2) / DECK_ROWS;
+const MAX_OCCLUDERS = 10; // 8 players + ball + spare
 
 function makeRng(seed: number) {
   let s = seed;
@@ -78,6 +81,7 @@ export class DeckFloor {
   private tex: DeckTextures;
   private panelVecs: THREE.Vector4[] = [];
   private panelRand: number[][] = [];
+  private occluderVecs: THREE.Vector4[] = [];
   private variety = 0.65;
   private bolts: THREE.InstancedMesh;
   private boltScale = 0.5;
@@ -93,6 +97,9 @@ export class DeckFloor {
     for (let i = 0; i < DECK_COLS * DECK_ROWS; i++) {
       this.panelRand.push([rng(), rng(), rng(), rng(), rng()]);
       this.panelVecs.push(new THREE.Vector4());
+    }
+    for (let i = 0; i < MAX_OCCLUDERS; i++) {
+      this.occluderVecs.push(new THREE.Vector4(0, 0, 1, 0));
     }
     this.applyPanelLayout();
 
@@ -165,6 +172,7 @@ export class DeckFloor {
   private buildMaterial(u: DeckUniforms): MeshStandardNodeMaterial {
     const tex = this.tex;
     const panelArr = uniformArray(this.panelVecs, 'vec4');
+    const occArr = uniformArray(this.occluderVecs, 'vec4');
     const tintVar = this.tintVar;
     const grimeAmt = this.grime;
     const grimeScale = this.grimeScale;
@@ -297,9 +305,44 @@ export class DeckFloor {
     albedo = mix(albedo, color(0xebc83e), yellowM.mul(paintWear));
     const paint = max(max(whiteM, yellowM), max(redM, blueM));
 
-    mat.colorNode = albedo;
+    // ---- Zero-cost analytic contact AO: perimeter walls, goal jambs, bounce domes, players & ball ----
+    // Darkens both IBL sky reflection (mat.aoNode) and direct diffuse/specular sheen inside contact pockets.
+    const distSideWall = max(float(0), float(PITCH_HALF_W).sub(abs(p.x)));
+    const distEndWall = max(float(0), float(PITCH_HALF_L).sub(abs(p.y)));
+    const outsideGoalMouth = smoothstep(GOAL_HALF_W - 0.15, GOAL_HALF_W + 0.55, abs(p.x));
+    const sideWallAo = float(1).sub(exp(distSideWall.mul(-2.4)).mul(0.46));
+    const endWallAo = float(1).sub(exp(distEndWall.mul(-2.4)).mul(0.46).mul(outsideGoalMouth));
+    let contactAo: AnyNode = sideWallAo.mul(endWallAo);
+
+    // Goal arch jamb contact pockets (both ends, left/right cheeks)
+    for (const gz of [-PITCH_HALF_L, PITCH_HALF_L]) {
+      for (const sx of [-1, 1]) {
+        const jambD = length(p.sub(vec2(sx * (GOAL_HALF_W + 0.45), gz)));
+        contactAo = contactAo.mul(float(1).sub(exp(jambD.mul(-2.6)).mul(0.38)));
+      }
+    }
+
+    // 4 Bounce Dome base contact AO (kills bright sky sheen peeking under rubber gear lugs)
+    for (const d of BOUNCE_DOMES) {
+      const domeDist = max(float(0), length(p.sub(vec2(d.x, d.z))).sub(d.radius * 0.94));
+      contactAo = contactAo.mul(float(1).sub(exp(domeDist.mul(-3.2)).mul(0.62)));
+    }
+
+    // Dynamic soft sky-occlusion pool under each player and the steel ball (updated via uniformArray)
+    let dynOcc: AnyNode = float(1);
+    for (let i = 0; i < MAX_OCCLUDERS; i++) {
+      const o = occArr.element(int(i));
+      const d = length(p.sub(o.xy)).div(max(o.z, float(0.05)));
+      const falloff = exp(d.mul(d).mul(-1.65)).mul(o.w);
+      dynOcc = dynOcc.mul(float(1).sub(falloff));
+    }
+    const fullContactAo: AnyNode = clamp(contactAo.mul(dynOcc), 0.16, 1.0);
+
+    mat.colorNode = albedo.mul(mix(float(1), fullContactAo, 0.34));
+    mat.aoNode = clamp(ao.mul(fullContactAo), 0.14, 1.0);
     mat.roughnessNode = clamp(
-      mix(surf.b.mul(u.roughScale).add(tintF.mul(0.06)).add(grimeDark.mul(0.18)), float(0.85), paint),
+      mix(surf.b.mul(u.roughScale).add(tintF.mul(0.06)).add(grimeDark.mul(0.18)), float(0.85), paint)
+        .add(float(1).sub(fullContactAo).mul(0.28)),
       0.12,
       0.98,
     );
@@ -482,6 +525,27 @@ export class DeckFloor {
   setBoltScale(s: number): void {
     this.boltScale = s;
     this.rebuildBolts();
+  }
+
+  setOccluders(players: PlayerState[], ball: BallState): void {
+    let idx = 0;
+    for (let i = 0; i < players.length && idx < MAX_OCCLUDERS - 1; i++) {
+      const p = players[i];
+      const isBrawler = p.archetype === 'brawler';
+      const isLow = p.tackleTimer > 0 || p.stunTimer > 0;
+      const radius = (isBrawler ? 0.96 : 0.78) * (isLow ? 1.18 : 1.0);
+      const strength = isLow ? 0.62 : 0.54;
+      this.occluderVecs[idx++].set(p.x, p.z, radius, strength);
+    }
+    // Steel ball soft floor occlusion (tightens when rolling, softens & expands when lobbed!)
+    const ballH = Math.max(0, ball.y - 0.22);
+    const ballRadius = 0.34 + ballH * 0.28;
+    const ballStrength = 0.72 / (1 + ballH * 1.6);
+    this.occluderVecs[idx++].set(ball.x, ball.z, ballRadius, ballStrength);
+
+    while (idx < MAX_OCCLUDERS) {
+      this.occluderVecs[idx++].set(0, 0, 1, 0);
+    }
   }
 
   rebake(seamGap: number): void {

@@ -739,12 +739,13 @@ async function bootstrap(): Promise<void> {
         renderSnap.players,
         ringOverride,
         indicatorStyle,
+        (x, z, vx, vz, scale, count) => arena.spawnFootDust(x, z, vx, vz, scale, count),
       );
     }
 
     // Update Arena, Ball, Lighting, Smog, Sparks & Live Diegetic Goal Scoreboard
     arena.setScoreboard(renderSnap.scoreBlue, renderSnap.scoreRed);
-    arena.update(dt, renderSnap.ball, renderSnap.domeHits, renderSnap.starOwners, frameEvents);
+    arena.update(dt, renderSnap.ball, renderSnap.domeHits, renderSnap.starOwners, frameEvents, renderSnap.players);
 
     // Update Broadcast Camera (ball-primary with directional look-ahead + subtle 1P/2P auto-zoom)
     cameraRig.matchMode = renderSnap.mode === 'match';

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
+import { exp, normalWorld, positionWorld, smoothstep, uniform, uv } from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -514,6 +516,22 @@ export async function loadCharacterAssets(
   };
 }
 
+function makeContactShadowMat(
+  sharpness: number,
+  strengthUniform: ReturnType<typeof uniform<number>>,
+): MeshBasicNodeMaterial {
+  const mat = new MeshBasicNodeMaterial({
+    color: 0x020408,
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+  });
+  const p = uv().sub(0.5).mul(2);
+  const r2 = p.dot(p);
+  mat.opacityNode = exp(r2.mul(-sharpness)).mul(smoothstep(1.0, 0.42, r2)).mul(strengthUniform);
+  return mat;
+}
+
 export class PlayerRigView {
   readonly root = new THREE.Group();
   readonly id: number;
@@ -526,7 +544,7 @@ export class PlayerRigView {
   private oneshotLock = 0;
   private isPreviewing = false;
 
-  private bodyMats: THREE.MeshStandardMaterial[] = [];
+  private bodyMats: MeshStandardNodeMaterial[] = [];
   private indicator: PlayerIndicator;
   private chargeBg: THREE.Mesh;
   private chargeFill: THREE.Mesh;
@@ -536,6 +554,27 @@ export class PlayerRigView {
   private aimConeLeft: THREE.Line;
   private aimConeRight: THREE.Line;
   private passTargetRing: THREE.Mesh;
+
+  // Bone-tracked per-boot contact AO & torso ambient pool (zero-cost grounding!)
+  private contactGroup = new THREE.Group();
+  private leftFootBone: THREE.Bone | null = null;
+  private leftToeBone: THREE.Bone | null = null;
+  private rightFootBone: THREE.Bone | null = null;
+  private rightToeBone: THREE.Bone | null = null;
+  private hipsBone: THREE.Bone | null = null;
+  private restFootY = 0.05;
+  private leftBootShadow: THREE.Mesh;
+  private rightBootShadow: THREE.Mesh;
+  private bodyShadow: THREE.Mesh;
+  private leftBootStrength = uniform(0.84);
+  private rightBootStrength = uniform(0.84);
+  private bodyShadowStrength = uniform(0.40);
+  private prevLeftAir = false;
+  private prevRightAir = false;
+  private slideDustAccum = 0;
+  private readonly tmpFootW = new THREE.Vector3();
+  private readonly tmpToeW = new THREE.Vector3();
+  private readonly tmpHipsW = new THREE.Vector3();
 
   constructor(
     scene: THREE.Scene,
@@ -553,11 +592,20 @@ export class PlayerRigView {
     const modelClone = SkeletonUtils.clone(src);
     this.root.add(modelClone);
 
-    // Apply Team Blue / Revolver Crimson matte-armor PBR material tweak & capture cloned SkinnedMesh!
+    // Apply Team Blue / Revolver Crimson matte-armor PBR material with zero-cost boot-sole ground AO & underside AO!
     let clonedSkinned: THREE.SkinnedMesh | null = null;
     modelClone.traverse((obj) => {
       if ((obj as THREE.SkinnedMesh).isSkinnedMesh && !clonedSkinned) {
         clonedSkinned = obj as THREE.SkinnedMesh;
+      }
+      if ((obj as THREE.Bone).isBone) {
+        const b = obj as THREE.Bone;
+        const n = normBoneName(b.name);
+        if (n === 'leftfoot' && !this.leftFootBone) this.leftFootBone = b;
+        else if (n === 'lefttoebase' && !this.leftToeBone) this.leftToeBone = b;
+        else if (n === 'rightfoot' && !this.rightFootBone) this.rightFootBone = b;
+        else if (n === 'righttoebase' && !this.rightToeBone) this.rightToeBone = b;
+        else if (n === 'hips' && !this.hipsBone) this.hipsBone = b;
       }
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -565,15 +613,27 @@ export class PlayerRigView {
         mesh.receiveShadow = true;
         const origMat = mesh.material as THREE.MeshStandardMaterial;
         if (origMat && origMat.isMeshStandardMaterial) {
-          const mat = origMat.clone();
-          if (mat.map) {
-            mat.map = createTeamArmorTexture(mat.map, team === 1);
-          }
+          const mat = new MeshStandardNodeMaterial();
+          mat.name = origMat.name;
+          mat.color.copy(origMat.color);
+          mat.map = origMat.map ? createTeamArmorTexture(origMat.map, team === 1) : null;
+          mat.normalMap = origMat.normalMap;
+          if (origMat.normalScale) mat.normalScale.copy(origMat.normalScale);
+          mat.roughnessMap = origMat.roughnessMap;
+          mat.metalnessMap = origMat.metalnessMap;
+          mat.aoMap = origMat.aoMap;
+          mat.aoMapIntensity = origMat.aoMapIntensity;
           // Keep armor satin & bare skin matte (no wet plastic sheen!)
-          mat.roughness = Math.max(0.5, mat.roughness);
-          mat.metalness = Math.min(0.4, mat.metalness);
+          mat.roughness = Math.max(0.5, origMat.roughness);
+          mat.metalness = Math.min(0.4, origMat.metalness);
           mat.emissive = new THREE.Color(0xffffff);
           mat.emissiveIntensity = 0;
+
+          // Zero-cost ground-contact AO on boot soles/ankles (0.0m -> 0.34m) + soft underside ambient occlusion
+          const groundAo = smoothstep(0.0, 0.34, positionWorld.y).mul(0.56).add(0.44);
+          const hemiAo = smoothstep(-0.65, 0.35, normalWorld.y).mul(0.24).add(0.76);
+          mat.aoNode = groundAo.mul(hemiAo);
+
           mesh.material = mat;
           this.bodyMats.push(mat);
         }
@@ -594,20 +654,52 @@ export class PlayerRigView {
       this.actions[k] = act;
     }
     this.playAnim('idle', 0.01, 1.0);
+    this.mixer.update(0.016);
+    this.root.updateMatrixWorld(true);
 
-    // 1. Soft dark contact shadow right under boots
-    const shadowPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.55, 1.55),
-      new THREE.MeshBasicMaterial({
-        map: assets.contactShadowTex,
-        transparent: true,
-        opacity: 0.72,
-        depthWrite: false,
-      }),
+    // Calibrate resting planted foot height from the initial idle pose so stride-lift fade is exact
+    const sampleMinFootY = (foot: THREE.Bone | null, toe: THREE.Bone | null): number => {
+      let y = 0.08;
+      if (foot) {
+        foot.getWorldPosition(this.tmpFootW);
+        y = this.tmpFootW.y;
+      }
+      if (toe) {
+        toe.getWorldPosition(this.tmpToeW);
+        y = Math.min(y, this.tmpToeW.y);
+      }
+      return y;
+    };
+    this.restFootY = Math.max(
+      0.01,
+      Math.min(
+        0.24,
+        Math.min(
+          sampleMinFootY(this.leftFootBone, this.leftToeBone),
+          sampleMinFootY(this.rightFootBone, this.rightToeBone),
+        ),
+      ),
     );
-    shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.y = 0.012;
-    this.root.add(shadowPlane);
+
+    // 1. Bone-tracked per-boot crisp contact AO decals + soft torso/stance ambient pool (fog: false!)
+    scene.add(this.contactGroup);
+    const quadGeo = new THREE.PlaneGeometry(1, 1);
+    quadGeo.rotateX(-Math.PI / 2);
+
+    this.bodyShadow = new THREE.Mesh(quadGeo, makeContactShadowMat(2.4, this.bodyShadowStrength));
+    this.bodyShadow.position.y = 0.006;
+    this.bodyShadow.renderOrder = 1;
+    this.contactGroup.add(this.bodyShadow);
+
+    this.leftBootShadow = new THREE.Mesh(quadGeo, makeContactShadowMat(3.6, this.leftBootStrength));
+    this.leftBootShadow.position.y = 0.008;
+    this.leftBootShadow.renderOrder = 3;
+    this.contactGroup.add(this.leftBootShadow);
+
+    this.rightBootShadow = new THREE.Mesh(quadGeo, makeContactShadowMat(3.6, this.rightBootStrength));
+    this.rightBootShadow.position.y = 0.008;
+    this.rightBootShadow.renderOrder = 3;
+    this.contactGroup.add(this.rightBootShadow);
 
     // 2. Team floor ring & switchable high-visibility selected-player indicator (with Volley Stance pulse!)
     this.indicator = new PlayerIndicator(this.root, team, archetype);
@@ -713,6 +805,7 @@ export class PlayerRigView {
     allPlayers: PlayerState[] = [],
     selRingColorOverride?: number,
     indicatorStyle: IndicatorStyle = 'chevron',
+    onFootDust?: (x: number, z: number, vx: number, vz: number, scale: number, count?: number) => void,
   ): void {
     this.root.position.set(state.x, 0, state.z);
     this.root.rotation.y = state.yaw;
@@ -773,6 +866,121 @@ export class PlayerRigView {
     }
 
     this.mixer.update(dt);
+    this.updateGroundContacts(dt, state, hspeed, onFootDust);
+  }
+
+  private updateGroundContacts(
+    dt: number,
+    state: PlayerState,
+    hspeed: number,
+    onFootDust?: (x: number, z: number, vx: number, vz: number, scale: number, count?: number) => void,
+  ): void {
+    this.root.updateMatrixWorld(true);
+    const isBrawler = this.archetype === 'brawler';
+    const isDivingOrDown = state.tackleTimer > 0 || state.stunTimer > 0;
+
+    // 1. Soft torso/stance ambient shadow anchored under the Hips bone XZ
+    let hipsX = state.x;
+    let hipsZ = state.z;
+    let hipsY = isBrawler ? 1.0 : 0.92;
+    if (this.hipsBone) {
+      this.hipsBone.getWorldPosition(this.tmpHipsW);
+      hipsX = this.tmpHipsW.x;
+      hipsZ = this.tmpHipsW.z;
+      hipsY = Math.max(0.12, this.tmpHipsW.y);
+    }
+    const baseBodyW = isBrawler ? 1.65 : 1.28;
+    const baseBodyL = isBrawler ? 1.48 : 1.18;
+    const bodySpread = isDivingOrDown ? 1.32 : 1.0;
+    this.bodyShadow.position.set(hipsX, 0.006, hipsZ);
+    this.bodyShadow.rotation.y = state.yaw;
+    this.bodyShadow.scale.set(baseBodyW * bodySpread, 1, baseBodyL * bodySpread);
+    this.bodyShadowStrength.value = isDivingOrDown ? 0.54 : Math.max(0.32, Math.min(0.46, 0.44 / (0.65 + hipsY * 0.4)));
+
+    // 2. Per-boot bone-tracked crisp contact AO decals + subtle sprint/cut footstep dust!
+    const bootW = isBrawler ? 0.58 : 0.43;
+    const bootL = isBrawler ? 0.80 : 0.64;
+
+    const placeBoot = (
+      foot: THREE.Bone | null,
+      toe: THREE.Bone | null,
+      mesh: THREE.Mesh,
+      strUniform: ReturnType<typeof uniform<number>>,
+      sideSign: -1 | 1,
+      wasAir: boolean,
+    ): boolean => {
+      let cx = state.x + Math.cos(state.yaw) * sideSign * (isBrawler ? 0.28 : 0.18);
+      let cz = state.z - Math.sin(state.yaw) * sideSign * (isBrawler ? 0.28 : 0.18);
+      let bootYaw = state.yaw;
+      let lift = 0;
+
+      if (foot) {
+        foot.getWorldPosition(this.tmpFootW);
+        if (toe) {
+          toe.getWorldPosition(this.tmpToeW);
+          cx = this.tmpFootW.x * 0.45 + this.tmpToeW.x * 0.55;
+          cz = this.tmpFootW.z * 0.45 + this.tmpToeW.z * 0.55;
+          const dx = this.tmpToeW.x - this.tmpFootW.x;
+          const dz = this.tmpToeW.z - this.tmpFootW.z;
+          if (dx * dx + dz * dz > 0.0004) {
+            bootYaw = Math.atan2(dx, dz);
+          }
+          lift = Math.max(0, Math.min(this.tmpFootW.y, this.tmpToeW.y) - this.restFootY);
+        } else {
+          cx = this.tmpFootW.x;
+          cz = this.tmpFootW.z;
+          lift = Math.max(0, this.tmpFootW.y - this.restFootY);
+        }
+      }
+
+      const spread = 1.0 + Math.min(0.55, lift * 1.15);
+      mesh.position.set(cx, 0.008, cz);
+      mesh.rotation.y = bootYaw;
+      mesh.scale.set(bootW * spread, 1, bootL * spread);
+      strUniform.value = 0.86 / (1.0 + lift * 4.2);
+
+      // Subtle tactile steel-dust puff when a running foot plants onto the floor!
+      let isAir = wasAir;
+      if (hspeed > 3.2 && !isDivingOrDown) {
+        if (lift > 0.10) {
+          isAir = true;
+        } else if (wasAir && lift < 0.045) {
+          isAir = false;
+          onFootDust?.(cx, cz, -state.vx, -state.vz, isBrawler ? 0.46 : 0.34, 2);
+        }
+      } else {
+        isAir = false;
+      }
+      return isAir;
+    };
+
+    this.prevLeftAir = placeBoot(
+      this.leftFootBone,
+      this.leftToeBone,
+      this.leftBootShadow,
+      this.leftBootStrength,
+      -1,
+      this.prevLeftAir,
+    );
+    this.prevRightAir = placeBoot(
+      this.rightFootBone,
+      this.rightToeBone,
+      this.rightBootShadow,
+      this.rightBootStrength,
+      1,
+      this.prevRightAir,
+    );
+
+    // Subtle ground scuff dust during dive-tackle slide
+    if (state.tackleTimer > 0 && hspeed > 2.5) {
+      this.slideDustAccum += dt;
+      if (this.slideDustAccum >= 0.065) {
+        this.slideDustAccum = 0;
+        onFootDust?.(hipsX, hipsZ, -state.vx, -state.vz, isBrawler ? 0.62 : 0.48, 2);
+      }
+    } else {
+      this.slideDustAccum = 0;
+    }
   }
 
   private setLineSegment(line: THREE.Line, x0: number, z0: number, x1: number, z1: number, y = 0.085): void {

@@ -38,11 +38,11 @@ function getRingAuraTexture(): THREE.CanvasTexture {
 
   const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
   grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
-  grad.addColorStop(0.36, 'rgba(255, 255, 255, 0.0)');
-  grad.addColorStop(0.50, 'rgba(255, 255, 255, 0.55)');
-  grad.addColorStop(0.58, 'rgba(255, 255, 255, 0.95)');
-  grad.addColorStop(0.68, 'rgba(255, 255, 255, 0.42)');
-  grad.addColorStop(0.84, 'rgba(255, 255, 255, 0.10)');
+  grad.addColorStop(0.45, 'rgba(255, 255, 255, 0.0)');
+  grad.addColorStop(0.54, 'rgba(255, 255, 255, 0.50)');
+  grad.addColorStop(0.60, 'rgba(255, 255, 255, 0.90)');
+  grad.addColorStop(0.70, 'rgba(255, 255, 255, 0.38)');
+  grad.addColorStop(0.86, 'rgba(255, 255, 255, 0.08)');
   grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
 
   ctx.clearRect(0, 0, size, size);

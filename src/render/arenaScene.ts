@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshStandardNodeMaterial } from 'three/webgpu';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import {
   Break,
   Fn,
@@ -7,11 +7,13 @@ import {
   Loop,
   cameraPosition,
   clamp,
+  exp,
   float,
   max,
   mix,
   normalMap as tslNormalMap,
   positionWorld,
+  smoothstep,
   texture as tslTexture,
   uniform,
   uv,
@@ -27,7 +29,7 @@ import {
   PITCH_HALF_W,
   WALL_HEIGHT,
 } from '../sim/constants.ts';
-import type { BallState, SimEvent } from '../sim/types.ts';
+import type { BallState, PlayerState, SimEvent } from '../sim/types.ts';
 import { SHOW_LEGACY_STANDS, SMOG_DEFAULTS, STEEL_DEFAULTS } from './arenaDefaults.ts';
 import { DeckFloor } from './deckFloor.ts';
 import { HarborArena } from './harborArena.ts';
@@ -75,6 +77,16 @@ interface SmokePuff {
   scale: number;
 }
 
+interface FootDustPuff {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  vx: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  baseScale: number;
+}
+
 export class ArenaScene {
   readonly group = new THREE.Group();
   readonly ballMesh: THREE.Mesh;
@@ -108,6 +120,11 @@ export class ArenaScene {
   private ledTex: THREE.CanvasTexture;
   private smokePuffs: SmokePuff[] = [];
   private smokeMat: THREE.MeshBasicMaterial;
+  private smokeTex: THREE.CanvasTexture;
+  private ballShadowMesh!: THREE.Mesh;
+  private ballShadowStrength = uniform(0.75);
+  private footDust: FootDustPuff[] = [];
+  private dustGeo = new THREE.PlaneGeometry(1, 1);
   private sparks: SparkParticle[] = [];
   private sparkGeo = new THREE.BoxGeometry(0.05, 0.05, 0.16);
   private trailPositions: THREE.Vector3[] = [];
@@ -144,6 +161,17 @@ export class ArenaScene {
 
     this.keyLight = new THREE.DirectionalLight(0xe6efff, 1.80);
     this.keyLight.position.set(10, 26, 12);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.set(2048, 2048);
+    this.keyLight.shadow.camera.left = -19;
+    this.keyLight.shadow.camera.right = 19;
+    this.keyLight.shadow.camera.top = 24;
+    this.keyLight.shadow.camera.bottom = -24;
+    this.keyLight.shadow.camera.near = 4;
+    this.keyLight.shadow.camera.far = 62;
+    this.keyLight.shadow.bias = -0.0004;
+    this.keyLight.shadow.normalBias = 0.032;
+    this.keyLight.shadow.radius = 2.2;
     this.group.add(this.keyLight);
 
     // Cool back/rim light from the far end so players read with a bright edge against the deck
@@ -151,7 +179,7 @@ export class ArenaScene {
     rimLight.position.set(-8, 9, -26);
     this.group.add(rimLight);
 
-    // 3 Pitch Stadium Floodlights (even architectural arena coverage)
+    // 3 Pitch Stadium Floodlights (even architectural arena coverage; keyLight owns the crisp pitch shadow map!)
     const floodSpecs: [THREE.Vector3, THREE.Vector3, number, number, number][] = [
       [new THREE.Vector3(0, 19.5, 0), new THREE.Vector3(0, 0, 0), 520, (42 * Math.PI) / 180, 0xe4f0ff],
       [new THREE.Vector3(-9.5, 17.5, -13.0), new THREE.Vector3(0, 0, -14.0), 520, (42 * Math.PI) / 180, 0xdcebff],
@@ -160,12 +188,7 @@ export class ArenaScene {
     for (const [pos, rest, intensity, angle, col] of floodSpecs) {
       const spot = new THREE.SpotLight(col, intensity, 68, angle, 1.0, 1.35);
       spot.position.copy(pos);
-      spot.castShadow = true;
-      spot.shadow.mapSize.set(1024, 1024);
-      spot.shadow.radius = 4;
-      spot.shadow.bias = -0.0003;
-      spot.shadow.camera.near = 4;
-      spot.shadow.camera.far = 52;
+      spot.castShadow = false;
       const target = new THREE.Object3D();
       target.position.copy(rest);
       this.group.add(target);
@@ -177,12 +200,7 @@ export class ArenaScene {
     // 4th Dedicated Hero Ball-Tracker Spotlight (tight punchy customizable tint beam locked onto the steel ball!)
     this.ballSpot = new THREE.SpotLight(this.ballSpotBaseColor.getHex(), 380, 72, (20 * Math.PI) / 180, 0.85, 1.25);
     this.ballSpot.position.set(0, 21.0, 2.0);
-    this.ballSpot.castShadow = true;
-    this.ballSpot.shadow.mapSize.set(2048, 2048);
-    this.ballSpot.shadow.radius = 4;
-    this.ballSpot.shadow.bias = -0.00025;
-    this.ballSpot.shadow.camera.near = 4;
-    this.ballSpot.shadow.camera.far = 56;
+    this.ballSpot.castShadow = false;
     this.ballSpotTarget = new THREE.Object3D();
     this.group.add(this.ballSpotTarget);
     this.ballSpot.target = this.ballSpotTarget;
@@ -224,6 +242,7 @@ export class ArenaScene {
 
     // 7. Grounded Low-Lying Drifting Stadium Smog (horizontal ground-hugging layers — never blocks camera!)
     const smokeTex = createSoftSmokeTexture();
+    this.smokeTex = smokeTex;
     this.smokeMat = new THREE.MeshBasicMaterial({
       map: smokeTex,
       color: 0x9ac0e8,
@@ -246,6 +265,22 @@ export class ArenaScene {
     this.ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL_RADIUS, 24, 18), this.ballMat);
     this.ballMesh.castShadow = true;
     this.group.add(this.ballMesh);
+
+    // Dynamic height-responsive ground contact shadow under the steel ball (fog: false so it stays deep & crisp!)
+    const ballShadowMat = new MeshBasicNodeMaterial({
+      color: 0x020408,
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+    });
+    const bp = uv().sub(0.5).mul(2);
+    const br2 = bp.dot(bp);
+    ballShadowMat.opacityNode = exp(br2.mul(-3.8)).mul(smoothstep(1.0, 0.45, br2)).mul(this.ballShadowStrength);
+    this.ballShadowMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), ballShadowMat);
+    this.ballShadowMesh.rotation.x = -Math.PI / 2;
+    this.ballShadowMesh.position.y = 0.007;
+    this.ballShadowMesh.renderOrder = 2;
+    this.group.add(this.ballShadowMesh);
 
     this.ballGlow = new THREE.PointLight(0xff9e38, 0, 7.5, 1.5);
     this.group.add(this.ballGlow);
@@ -510,8 +545,9 @@ export class ArenaScene {
     const grimeMat = new THREE.MeshBasicMaterial({
       map: grimeTex,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.72,
       depthWrite: false,
+      fog: false,
     });
 
     for (const d of BOUNCE_DOMES) {
@@ -612,21 +648,66 @@ export class ArenaScene {
     }
   }
 
+  spawnFootDust(x: number, z: number, vx = 0, vz = 0, scale = 0.42, count = 2): void {
+    if (this.footDust.length > 48) return;
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.smokeTex,
+        color: 0xaec4dc,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        fog: false,
+      });
+      const mesh = new THREE.Mesh(this.dustGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.rotation.z = Math.random() * Math.PI * 2;
+      const jitterX = (Math.random() - 0.5) * 0.14;
+      const jitterZ = (Math.random() - 0.5) * 0.14;
+      const s = scale * (0.75 + Math.random() * 0.45);
+      mesh.position.set(x + jitterX, 0.025 + Math.random() * 0.02, z + jitterZ);
+      mesh.scale.set(s, s, 1);
+      mesh.renderOrder = 3;
+      this.group.add(mesh);
+      const a = Math.random() * Math.PI * 2;
+      const spread = 0.4 + Math.random() * 0.65;
+      const maxLife = 0.24 + Math.random() * 0.14;
+      this.footDust.push({
+        mesh,
+        mat,
+        vx: vx * 0.22 + Math.cos(a) * spread,
+        vz: vz * 0.22 + Math.sin(a) * spread,
+        life: maxLife,
+        maxLife,
+        baseScale: s,
+      });
+    }
+  }
+
   update(
     dt: number,
     ball: BallState,
     domeHits: number[],
     _starOwners: number[],
     events: SimEvent[],
+    players: PlayerState[] = [],
   ): void {
     this.time += dt;
+
+    // Update zero-cost analytic floor sky-occlusion under players & ball
+    this.deck.setOccluders(players, ball);
 
     // Scroll stadium LED ribbon
     this.ledTex.offset.x = (this.time * 0.12) % 1;
 
-    // Update Ball mesh + fiery comet trail when thrown fast
+    // Update Ball mesh + dynamic ground contact shadow + fiery comet trail when thrown fast
     this.ballMesh.position.set(ball.x, ball.y, ball.z);
     this.ballGlow.position.set(ball.x, ball.y + 0.15, ball.z);
+    const ballAlt = Math.max(0, ball.y - BALL_RADIUS);
+    const bScale = 0.72 + ballAlt * 0.42;
+    this.ballShadowMesh.position.set(ball.x, 0.007, ball.z);
+    this.ballShadowMesh.scale.set(bScale, bScale, 1);
+    this.ballShadowStrength.value = 0.80 / (1 + ballAlt * 1.45);
 
     const hSpd = Math.hypot(ball.vx, ball.vz);
     const spinMag = Math.min(1, Math.abs(ball.aftertouchSpin));
@@ -788,6 +869,25 @@ export class ArenaScene {
       sp.mesh.position.z += sp.vz * dt;
       const s = sp.life / sp.maxLife;
       sp.mesh.scale.setScalar(s);
+    }
+
+    // Step subtle footstep / dive-slide dust puffs
+    for (let i = this.footDust.length - 1; i >= 0; i--) {
+      const fp = this.footDust[i];
+      fp.life -= dt;
+      if (fp.life <= 0) {
+        this.group.remove(fp.mesh);
+        fp.mat.dispose();
+        this.footDust.splice(i, 1);
+        continue;
+      }
+      const t = 1 - fp.life / fp.maxLife;
+      fp.mesh.position.x += fp.vx * dt;
+      fp.mesh.position.z += fp.vz * dt;
+      fp.mesh.position.y += 0.22 * dt;
+      const sc = fp.baseScale * (1 + t * 1.35);
+      fp.mesh.scale.set(sc, sc, 1);
+      fp.mat.opacity = 0.22 * (1 - t) * (1 - t);
     }
   }
 
