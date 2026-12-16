@@ -1,21 +1,13 @@
-"""
-Blender 5.1 Headless Modular Sculpting Script — Speedball 2 Pro Indoor Arena Wall & Goal Kit.
-Upgraded per side-by-side critique:
-  - Monumental 2.05m tall solid sculpted white/navy parapet walls (NO busy dark pill slots!)
-  - Long, stately 8.5m straight bays (so sidewalls have only ~4-5 sweeping bays, end flanks 1-2 bays!)
-  - Broad 1.15m outward-extruding chamfered pearl-white top deck + sloped navy armored base
-  - Muscular wrapping bolted cobalt-navy clamp ribs with crisp silver rivets
-  - Glass removed from per-bay GLBs so Three.js draws ONE continuous ultra-clear sculpted cyan glass ribbon!
-  - Clean proud rounded pearl-white Goal Arch with crimson/blue notched banners mounted FLUSH on the front cheeks!
-"""
+"""Build the modular Harbor boards in Blender 5.1. Use -- --walls-only to keep the existing goal GLB."""
 
+import sys
 import math
 import os
 import bpy
 import bmesh
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
-PROJECT_ROOT = r"C:\Users\wayne\projects\personal\speedball-web"
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_MODELS = os.path.join(PROJECT_ROOT, "public", "assets", "models")
 OUT_BLEND = os.path.join(PROJECT_ROOT, "assets_src", "harbor_wall_kit.blend")
 os.makedirs(OUT_MODELS, exist_ok=True)
@@ -28,7 +20,8 @@ def clear_scene():
 
 def make_mat(name, base_color, metallic=0.0, roughness=0.5, emission=None, emission_strength=0.0):
     mat = bpy.data.materials.new(name=name)
-    mat.use_nodes = True
+    if not mat.use_nodes:
+        mat.use_nodes = True
     bsdf = mat.node_tree.nodes.get("Principled BSDF")
     bsdf.inputs["Base Color"].default_value = (*base_color, 1.0)
     bsdf.inputs["Metallic"].default_value = metallic
@@ -52,49 +45,6 @@ def create_materials():
         "banner_red": make_mat("HarborBanner", (0.76, 0.12, 0.17), metallic=0.06, roughness=0.56),
         "banner_trim": make_mat("HarborBannerTrim", (0.90, 0.92, 0.96), metallic=0.10, roughness=0.45),
     }
-
-
-def add_extruded_profile_along_x(col, name, length_x, profile_yz, location, rot_z, mat, bevel_width=0.04, segments=3):
-    """
-    Extrudes a closed 2D cross-section (Y, Z) along local X in [-length_x/2, +length_x/2] with smooth bevels.
-    Convention: pitch interior is +Y (Y=0 is pitch edge), outward behind wall is -Y.
-    """
-    mesh = bpy.data.meshes.new(name + "_Mesh")
-    obj = bpy.data.objects.new(name, mesh)
-    col.objects.link(obj)
-
-    bm = bmesh.new()
-    hx = length_x * 0.5
-    left_verts = [bm.verts.new((-hx, py, pz)) for (py, pz) in profile_yz]
-    right_verts = [bm.verts.new((hx, py, pz)) for (py, pz) in profile_yz]
-    bm.faces.new(list(reversed(left_verts)))
-    bm.faces.new(right_verts)
-    n = len(profile_yz)
-    for i in range(n):
-        j = (i + 1) % n
-        bm.faces.new([left_verts[i], right_verts[i], right_verts[j], left_verts[j]])
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-
-    if bevel_width > 0:
-        bmesh.ops.bevel(
-            bm,
-            geom=list(bm.edges),
-            offset=bevel_width,
-            offset_type="OFFSET",
-            segments=segments,
-            profile=0.5,
-            affect="EDGES",
-            clamp_overlap=True,
-        )
-    bm.to_mesh(mesh)
-    bm.free()
-
-    obj.location = Vector(location)
-    obj.rotation_euler = (0.0, 0.0, rot_z)
-    obj.data.materials.append(mat)
-    for poly in obj.data.polygons:
-        poly.use_smooth = True
-    return obj
 
 
 def add_beveled_box(collection, name, size, location, mat, bevel_width=0.03, segments=3, rot_euler=(0.0, 0.0, 0.0)):
@@ -127,158 +77,271 @@ def add_beveled_box(collection, name, size, location, mat, bevel_width=0.03, seg
     return obj
 
 
-def add_bolt(collection, name, location, rot_euler, mat, radius=0.042, depth=0.032):
-    mesh = bpy.data.meshes.new(name + "_Mesh")
-    obj = bpy.data.objects.new(name, mesh)
-    collection.objects.link(obj)
+# Coordinates are in metres: locally X runs along the boards, +Y faces
+# the players and Z is height. glTF exports that to X, -Z and Y.
+CORNER = 0.74
+RETURN = 1.20
+BAY = (42.0 - 2 * RETURN) / 3
+MITER = math.tan(math.pi / 8)
 
-    bm = bmesh.new()
-    bmesh.ops.create_cone(
-        bm,
-        cap_ends=True,
-        cap_tris=False,
-        segments=8,
-        radius1=radius,
-        radius2=radius * 0.82,
-        depth=depth,
-    )
-    bm.to_mesh(mesh)
-    bm.free()
 
-    obj.location = Vector(location)
-    obj.rotation_euler = rot_euler
-    obj.data.materials.append(mat)
-    for poly in obj.data.polygons:
-        poly.use_smooth = True
+def wall_finishes():
+    # Linear reflectances for the coated surfaces and exposed metal.
+    return {
+        "shell": make_mat("Pearl enamel", (0.613, 0.514, 0.549), 0.0, 0.48),
+        "skirt": make_mat("Indigo elastomer", (0.037, 0.048, 0.087), 0.0, 0.63),
+        "clamp": make_mat("Marine blue lacquer", (0.029, 0.078, 0.181), 0.05, 0.47),
+        "rubber": make_mat("Rubber seal", (0.006, 0.010, 0.025), 0.0, 0.76),
+        "rail": make_mat("Anodised rail", (0.027, 0.044, 0.079), 0.56, 0.42),
+        "socket": make_mat("Recess", (0.006, 0.005, 0.012), 0.02, 0.84),
+        "liner": make_mat("Intake lip", (0.048, 0.044, 0.054), 0.21, 0.68),
+        "steel": make_mat("Satin steel", (0.48, 0.54, 0.63), 0.84, 0.31),
+        "light": make_mat("Coral diffuser", (0.36, 0.005, 0.012), 0.0, 0.32,
+                          (1.0, 0.036, 0.060), 1.42),
+    }
+
+
+def make_part(col, name, verts, faces, mat):
+    data = bpy.data.meshes.new(name)
+    data.from_pydata(verts, [], faces)
+    data.materials.append(mat)
+    obj = bpy.data.objects.new(name, data)
+    col.objects.link(obj)
     return obj
 
 
-def add_monumental_bay(col, prefix, bay_w, cx, fy, rot_z, mats):
-    """
-    Monumental 2.05m-tall, 8.5m-long sleek stadium parapet bay (NO busy repeating black slots!):
-    - Recessed dark kick plinth + glowing coral-red bottom LED strip
-    - Tall sloped cobalt-navy lower armor band (0.20m -> 0.78m)
-    - Tall, clean, smooth satin pearl-white upper parapet (0.76m -> 2.02m) with broad 1.15m beveled top ledge!
-    - Subtle single machined architectural seam & recessed glass seat channel along top outer rim.
-    """
-    c = math.cos(rot_z)
-    s = math.sin(rot_z)
-
-    def xform(lx, ly, lz):
-        return (cx + lx * c - ly * s, fy + lx * s + ly * c, lz)
-
-    # 1. Dark recessed base plinth (Z: 0.0 -> 0.22)
-    add_extruded_profile_along_x(
-        col, f"{prefix}_Plinth", bay_w,
-        [(-0.04, 0.0), (-1.18, 0.0), (-1.18, 0.22), (-0.04, 0.22)],
-        xform(0, 0, 0), rot_z, mats["plinth"], bevel_width=0.02, segments=2,
-    )
-
-    # 2. Recessed glowing red bottom LED accent strip
-    add_beveled_box(
-        col, f"{prefix}_RedLED", (bay_w - 0.36, 0.06, 0.075),
-        xform(0, -0.025, 0.145), mats["red_led"], bevel_width=0.012, segments=1, rot_euler=(0, 0, rot_z),
-    )
-
-    # 3. Tall sloped cobalt-navy armored lower bumper (Z: 0.20 -> 0.80)
-    navy_profile = [
-        (0.03, 0.20),
-        (-1.20, 0.20),
-        (-1.20, 0.80),
-        (-0.12, 0.80),
-        (0.03, 0.32),
-    ]
-    add_extruded_profile_along_x(
-        col, f"{prefix}_NavyBase", bay_w - 0.02, navy_profile,
-        xform(0, 0, 0), rot_z, mats["navy"], bevel_width=0.036, segments=3,
-    )
-
-    # 4. Tall, clean, sculptural pearl-white upper parapet (Z: 0.78 -> 2.02, 1.18m deep!)
-    # Smooth, expansive, museum-clean architectural face with zero busy black slots!
-    white_profile = [
-        (-0.10, 0.78),  # meets top of navy armor
-        (-1.22, 0.78),  # deep outer backing
-        (-1.22, 2.02),  # raised outer rim
-        (-0.82, 2.02),  # outer glass-seat terrace
-        (-0.22, 1.94),  # broad gently-sloped top parapet ledge catching overhead stadium light!
-        (0.02, 1.72),   # crisp chamfered front shoulder
-        (0.06, 1.00),   # bold proud smooth white face
-    ]
-    add_extruded_profile_along_x(
-        col, f"{prefix}_WhiteParapet", bay_w - 0.02, white_profile,
-        xform(0, 0, 0), rot_z, mats["white"], bevel_width=0.060, segments=4,
-    )
-
-    # 5. Subtle slim recessed metallic glass-channel track along the outer top edge (Z = 2.02)
-    add_beveled_box(
-        col, f"{prefix}_GlassTrack", (bay_w - 0.30, 0.14, 0.09),
-        xform(0, -0.84, 2.02), mats["navy"], bevel_width=0.018, segments=2, rot_euler=(0, 0, rot_z),
-    )
+def solid(col, name, a, b, mat):
+    """Loft two matching closed outlines."""
+    n = len(a)
+    faces = [list(range(n)), list(reversed(range(n, 2 * n)))]
+    for i in range(n):
+        j = (i + 1) % n
+        faces.append([i, j, j + n, i + n])
+    obj = make_part(col, name, a + b, faces, mat)
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    bm.to_mesh(obj.data)
+    bm.free()
+    return obj
 
 
-def add_wrapping_clamp_rib(col, prefix, x, y, rot_z, mats, width=0.52):
-    """
-    Tall, muscular bolted cobalt-navy structural clamp rib wrapping cleanly up the 2.05m wall,
-    sweeping across the broad top deck ledge, and stepping up to anchor the continuous glass barrier!
-    """
-    rib_profile = [
-        (0.14, 0.06),   # bold front foot
-        (-1.28, 0.06),  # rear base
-        (-1.30, 2.22),  # raised outer glass clamp boss
-        (-0.78, 2.22),  # top glass saddle
-        (-0.20, 2.08),  # sweeping bevel across top white ledge
-        (0.12, 1.80),   # bold front shoulder
-        (0.15, 0.96),   # proud muscular cheek
-    ]
-    add_extruded_profile_along_x(
-        col, f"{prefix}_Rib", width, rib_profile,
-        (x, y, 0.0), rot_z, mats["navy"], bevel_width=0.052, segments=3,
-    )
+def finish(obj, radius, segments=3):
+    # Keep the wide faces flat. Average normals only over the rounded edges.
+    if radius:
+        mod = obj.modifiers.new("Edge radius", "BEVEL")
+        mod.width = radius
+        mod.segments = segments
+        mod.limit_method = "ANGLE"
+        mod.angle_limit = math.radians(24)
+        mod.harden_normals = True
+    for p in obj.data.polygons:
+        p.use_smooth = True
+    normals = obj.modifiers.new("Face weighted normals", "WEIGHTED_NORMAL")
+    normals.keep_sharp = True
+    normals.weight = 70
+    return obj
 
-    c = math.cos(rot_z)
-    s = math.sin(rot_z)
 
-    def xform(lx, ly, lz):
-        return (x + lx * c - ly * s, y + lx * s + ly * c, lz)
+def station(col, name, x, y, angle=0):
+    obj = bpy.data.objects.new(name, None)
+    col.objects.link(obj)
+    obj.location = (x, y, 0)
+    obj.rotation_euler.z = angle
+    obj.empty_display_size = 0.18
+    return obj
 
-    # 4 crisp oversized silver rivets down the front face + across the top parapet!
-    for idx, (by, bz, pitch) in enumerate([
-        (0.145, 0.50, -math.pi * 0.5),
-        (0.150, 1.28, -math.pi * 0.5 + 0.08),
-        (-0.34, 2.11, 0.18),
-        (-0.78, 2.21, 0.04),
-    ]):
-        bx, by_w, bz_w = xform(0.0, by, bz)
-        add_bolt(col, f"{prefix}_Bolt{idx}", (bx, by_w, bz_w), (pitch, 0.0, rot_z), mats["bolt"])
+
+def opening(width, height, radius):
+    """Rounded, slightly tapered intake with a flatter bottom sill."""
+    points = []
+    for ix, iz, start in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)):
+        r = radius if iz > 0 else radius * 0.55
+        cx = ix * (width / 2 - r - (0.022 if iz > 0 else 0))
+        cz = 1.102 + iz * (height / 2 - r)
+        for i in range(7):
+            a = math.radians(start + i * 15)
+            points.append((cx + r * math.cos(a), cz + r * math.sin(a)))
+    return points
+
+
+def cut_intake(col, shell, width, mats):
+    def loop(depth, inset):
+        pts = opening(width - inset * 2, 0.323 - inset * 2, 0.131 - inset)
+        return [(x, depth, z) for x, z in pts]
+
+    # Bake the difference once. No run-time CSG or black decals on the face.
+    tool = solid(col, "Port cutter", loop(0.2, 0), loop(-0.33, 0), mats["shell"])
+    tool.parent = shell.parent
+    diff = shell.modifiers.new("Recessed port", "BOOLEAN")
+    diff.operation = "DIFFERENCE"
+    diff.solver = "EXACT"
+    diff.object = tool
+    with bpy.context.temp_override(object=shell, active_object=shell):
+        bpy.ops.object.modifier_apply(modifier=diff.name)
+    assert len(shell.data.vertices) > 50, "Missing port"
+    bpy.data.objects.remove(tool, do_unlink=True)
+
+    # Tapered metal throat, with a deep dark rear face and a light-catching sill.
+    liner = solid(col, "Return lip", loop(-0.045, -0.002), loop(-0.245, 0.042), mats["liner"])
+    liner.parent = shell.parent
+    bm = bmesh.new()
+    bm.from_mesh(liner.data)
+    caps = [f for f in bm.faces if len(f.verts) > 4]
+    bmesh.ops.delete(bm, geom=caps, context="FACES_ONLY")
+    bmesh.ops.reverse_faces(bm, faces=list(bm.faces))
+    bm.to_mesh(liner.data)
+    bm.free()
+    liner.data.materials.append(mats["socket"])
+    for p in liner.data.polygons:
+        p.use_smooth = True
+        if p.normal.z < 0.25:
+            p.material_index = 1
+    backing = solid(col, "Port depth", loop(-0.227, -0.006), loop(-0.26, -0.006), mats["socket"])
+    backing.parent = shell.parent
+
+
+def panel(col, root, mats, left, right, *, vent=0, joints=(), miters=(0.0, 0.0),
+          track=True, track_start=None):
+    """A straight or mitred span. Each end is cut on the joint bisector."""
+    def span(name, section, mat, bevel, ends=None):
+        lo, hi = ends or (left, right)
+
+        def edge(x, m):
+            return [(x + m * y, y, z) for y, z in section]
+
+        obj = solid(col, name, edge(lo, miters[0] if lo == left else 0),
+                    edge(hi, miters[1] if hi == right else 0), mats[mat])
+        obj.parent = root
+        if bevel is not None:
+            finish(obj, bevel, 2)
+        return obj
+
+    span("Plinth", [(-0.93, -0.02), (0.014, -0.02), (0.014, 0.085),
+                    (-0.042, 0.115), (-0.042, 0.207), (-0.93, 0.207)], "rail", 0.009)
+    span("Light guide", [(-0.052, 0.104), (-0.011, 0.104), (-0.011, 0.175),
+                         (-0.052, 0.175)], "light", 0.005)
+    span("Kick board", [(-0.93, 0.188), (-0.002, 0.188), (0.008, 0.213),
+                        (-0.038, 0.747), (-0.055, 0.774), (-0.93, 0.774)], "skirt", 0.011)
+    span("Shadow line", [(-0.93, 0.758), (-0.066, 0.758), (-0.066, 0.845),
+                         (-0.93, 0.845)], "rubber", 0.006)
+    if track:
+        start = left if track_start is None else track_start
+        span("Pane channel", [(-0.816, 1.85), (-0.668, 1.85), (-0.668, 1.914),
+                              (-0.816, 1.914)], "rail", 0.009, (start, right))
+
+    profile = [(-0.936, 0.799), (-0.011, 0.799), (-0.011, 1.15), (-0.015, 1.32),
+               (-0.035, 1.756), (-0.071, 1.79), (-0.654, 1.876), (-0.936, 1.876)]
+
+    # Keep one smooth surface through the bends. Carry the joint positions
+    # separately so even sub-pixel panel lines can be filtered in the game.
+    shell = span("Pearl fairing", profile, "shell", None)
+    if vent:
+        cut_intake(col, shell, vent, mats)
+    finish(shell, 0.018, 3)
+    if joints:
+        shell["panel_joints"] = joints
+
+
+def clamp(col, root, mats, width=0.495):
+    def strap(name, width, profile, material, radius):
+        obj = solid(col, name, [(-width / 2, y, z) for y, z in profile],
+                    [(width / 2, y, z) for y, z in profile], mats[material])
+        obj.parent = root
+        finish(obj, radius)
+
+    strap("Heel", width + 0.08, [(-0.97, -0.02), (0.095, -0.02), (0.095, 0.193),
+                          (0.053, 0.24), (-0.97, 0.24)], "rail", 0.018)
+    strap("Isolator", width + 0.028, [(-0.96, 0.16), (0.034, 0.16), (0.034, 1.796),
+                              (-0.03, 1.854), (-0.95, 1.987)], "rubber", 0.018)
+    strap("Bridge", width, [(-0.995, 0.17), (0.078, 0.17), (0.078, 0.92),
+                            (0.048, 1.812), (-0.015, 1.877), (-0.48, 1.946),
+                            (-0.60, 2.07), (-0.94, 2.07), (-0.995, 2.03)], "clamp", 0.033)
+    # Cap on the glass mount with angled shoulders.
+    foot = width / 2 + 0.068
+    top = foot - 0.095
+    cap = [(-foot, 1.899), (-top, 2.154), (top, 2.154), (foot, 1.899)]
+    boss = solid(col, "Glass shoe", [(x, -0.47 - (z - 1.90) * 0.32, z) for x, z in cap],
+                 [(x, -0.945, z) for x, z in cap], mats["clamp"])
+    boss.parent = root
+    finish(boss, 0.027)
+
+    def rivet(y, z, r, tilt):
+        # Dark countersink, concentric washer, bevel and a slightly domed satin head.
+        rings = [(1.25, -0.017), (1.25, 0.002), (1.07, 0.015), (0.96, 0.016),
+                 (0.96, 0.033), (0.79, 0.048), (0.54, 0.054), (0.20, 0.057)]
+        steps = 24
+        verts, faces = [], []
+        for i, (factor, d) in enumerate(rings):
+            for j in range(steps):
+                a = math.tau * j / steps
+                verts.append((factor * r * math.cos(a), d, factor * r * math.sin(a)))
+                if i:
+                    k = (i - 1) * steps + j
+                    l = (i - 1) * steps + (j + 1) % steps
+                    faces.append([k, k + steps, l + steps, l])
+        faces.append(list(reversed(range(len(verts) - steps, len(verts)))))
+        obj = make_part(col, "Fastener", verts, faces, mats["rail"])
+        obj.data.materials.append(mats["steel"])
+        obj.parent = root
+        obj.location = (0, y, z)
+        obj.rotation_euler.x = tilt
+        for f in obj.data.polygons:
+            if f.index >= steps * 3:
+                f.material_index = 1
+                f.use_smooth = True
+
+    rivet(0.078, 0.666, 0.103, 0)
+    rivet(0.055, 1.626, 0.076, 0.034)
+    rivet(-0.51, 2.025, 0.072, 0.31)
 
 
 def build_straight_module(mats):
     col = bpy.data.collections.new("WallStraight")
     bpy.context.scene.collection.children.link(col)
-
-    # Long, stately 8.50m single clean bay (matches the concept's monumental long-span proportions!)
-    add_monumental_bay(col, "LongBay", 8.50, 0.0, 0.0, 0.0, mats)
-    add_wrapping_clamp_rib(col, "ClampL", -4.12, 0.0, 0.0, mats, width=0.28)
-    add_wrapping_clamp_rib(col, "ClampR", 4.12, 0.0, 0.0, mats, width=0.28)
+    # Edit one linked panel in Blender to update all three bays.
+    for i in range(3):
+        x = (i - 1) * BAY
+        bay = station(col, "Side panel", x, 0)
+        if i == 0:
+            panel(col, bay, mats, -BAY / 2, BAY / 2, vent=4.35, joints=(-4.30, 4.30))
+            template = bay
+        else:
+            for child in template.children:
+                copy = child.copy()
+                copy.parent = bay
+                col.objects.link(copy)
+        if i < 2:
+            clamp(col, station(col, "Side clamp", x + BAY / 2, 0), mats, width=0.605)
     return col
 
 
 def build_corner_module(mats):
+    # Build one corner up to the arch, then mirror on export for the opposite flank.
     col = bpy.data.collections.new("WallCorner")
     bpy.context.scene.collection.children.link(col)
-
-    # Sculpted 90-deg corner with clean 4.50m leg each way + thick outer miter fill + chunky corner clamp!
-    add_monumental_bay(col, "CornerLegA", 4.50, 2.25, 0.0, 0.0, mats)
-    add_monumental_bay(col, "CornerLegB", 4.50, 0.0, 2.25, -math.pi * 0.5, mats)
-
-    add_beveled_box(col, "CornerOuterFillWhite", (1.28, 1.28, 1.26), (-0.62, -0.62, 1.39),
-                    mats["white"], bevel_width=0.06, segments=3)
-    add_beveled_box(col, "CornerOuterFillNavy", (1.30, 1.30, 0.78), (-0.62, -0.62, 0.39),
-                    mats["navy"], bevel_width=0.05, segments=3)
-
-    add_wrapping_clamp_rib(col, "CornerClamp", 0.0, 0.0, -math.pi * 0.25, mats, width=0.62)
-    add_wrapping_clamp_rib(col, "CornerEndA", 4.38, 0.0, 0.0, mats, width=0.28)
-    add_wrapping_clamp_rib(col, "CornerEndB", 0.0, 4.38, -math.pi * 0.5, mats, width=0.28)
+    pivot = CORNER / 2
+    half = CORNER / math.sqrt(2)
+    panel(col, station(col, "Chamfer", pivot, pivot, -math.pi / 4), mats,
+          -half, half, miters=(MITER, -MITER), track=False)
+    panel(col, station(col, "Side return", 0, 0, -math.pi / 2), mats,
+          -RETURN, -CORNER, miters=(0, -MITER), track=False)
+    # The flat corner pane spans both shoes. Seat its foot on the diagonal,
+    # independently of the shallower mitres in the white fairing beneath it.
+    offset = 0.74
+    centre = (RETURN - offset) / 2
+    length = math.sqrt(2) * (RETURN + offset)
+    add_beveled_box(col, "Corner channel", (length, 0.148, 0.132),
+                    (centre, centre, 1.848), mats["rail"], 0.009, 2, (0, 0, -math.pi / 4))
+    clamp(col, station(col, "Side shoe", 0, RETURN, -math.pi / 2), mats)
+    clamp(col, station(col, "End shoe", RETURN, 0), mats)
+    join = 5.37
+    mid = (join + RETURN) * 0.5
+    panel(col, station(col, "End panel", mid, 0), mats,
+          CORNER - mid, join - mid, vent=1.695, joints=(-1.265, 1.265),
+          miters=(MITER, 0), track_start=RETURN - mid)
+    clamp(col, station(col, "End clamp", join, 0), mats)
+    panel(col, station(col, "Goal return", 0, 0), mats, join, 9.02, joints=(6.38,))
     return col
 
 
@@ -394,6 +457,54 @@ def build_goal_arch_module(mats):
     return col
 
 
+def export_boards(col, out_path):
+    # Batch the evaluated parts per material for WebGPU, keeping the original
+    # objects, parents, linked instances and bevel modifiers in the .blend.
+    batch = bpy.data.collections.new("Export")
+    bpy.context.scene.collection.children.link(batch)
+    graph = bpy.context.evaluated_depsgraph_get()
+    for obj in col.objects:
+        if obj.type != "MESH":
+            continue
+        data = bpy.data.meshes.new_from_object(obj.evaluated_get(graph))
+        # U is the offset from the centre of the joint pair, V is the
+        # half-spacing (zero for a single joint). glTF flips V on export.
+        if "panel_joints" in obj:
+            joints = obj["panel_joints"]
+            centre = (joints[0] + joints[-1]) / 2
+            spacing = (joints[-1] - joints[0]) / 2
+            uv = data.uv_layers.new(name="Panel joints")
+            for loop in data.loops:
+                x = data.vertices[loop.vertex_index].co.x
+                uv.data[loop.index].uv = (x - centre, 1 - spacing)
+        baked = bpy.data.objects.new(obj.name, data)
+        batch.objects.link(baked)
+        baked.matrix_world = obj.matrix_world
+    bpy.ops.object.select_all(action="DESELECT")
+    for item in batch.objects:
+        item.select_set(True)
+    bpy.context.view_layer.objects.active = batch.objects[0]
+    bpy.ops.object.join()
+    out = batch.objects[0]
+    out.name = col.name + "Batched"
+    # Bake both corners of one goal line. A negative object scale can
+    # reverse front-facing shading in WebGPU, especially on the bevels.
+    if col.name == "WallCorner":
+        out.data.transform(out.matrix_world)
+        out.matrix_world = Matrix.Identity(4)
+        mirror = out.modifiers.new("Other corner", "MIRROR")
+        mirror.use_mirror_merge = False
+        plane = station(batch, "Mirror centre", 13.5, 0)
+        mirror.mirror_object = plane
+        bpy.context.view_layer.update()
+        bpy.ops.object.modifier_apply(modifier=mirror.name)
+        bpy.data.objects.remove(plane, do_unlink=True)
+    out.data.uv_layers.active_index = 0
+    export_collection_glb(batch, out_path)
+    bpy.data.objects.remove(out, do_unlink=True)
+    bpy.data.collections.remove(batch)
+
+
 def export_collection_glb(col, out_path):
     bpy.ops.object.select_all(action="DESELECT")
     for obj in col.objects:
@@ -413,19 +524,23 @@ def main():
     clear_scene()
     mats = create_materials()
 
-    col_straight = build_straight_module(mats)
-    col_corner = build_corner_module(mats)
+    finishes = wall_finishes()
+    col_straight = build_straight_module(finishes)
+    col_corner = build_corner_module(finishes)
     col_goal = build_goal_arch_module(mats)
 
-    export_collection_glb(col_straight, os.path.join(OUT_MODELS, "wall_harbor_straight.glb"))
-    export_collection_glb(col_corner, os.path.join(OUT_MODELS, "wall_harbor_corner.glb"))
-    export_collection_glb(col_goal, os.path.join(OUT_MODELS, "goal_harbor.glb"))
+    export_boards(col_straight, os.path.join(OUT_MODELS, "wall_harbor_straight.glb"))
+    export_boards(col_corner, os.path.join(OUT_MODELS, "wall_harbor_corner.glb"))
+    if "--walls-only" not in sys.argv:
+        export_collection_glb(col_goal, os.path.join(OUT_MODELS, "goal_harbor.glb"))
 
     for obj in col_corner.objects:
-        obj.location.x += 9.5
+        if obj.parent is None:
+            obj.location.y += 2.5
     for obj in col_goal.objects:
         obj.location.y -= 6.5
 
+    bpy.context.preferences.filepaths.save_version = 0
     bpy.ops.wm.save_as_mainfile(filepath=OUT_BLEND)
     print(f"[blender] Saved editable Blender source: {OUT_BLEND}")
 

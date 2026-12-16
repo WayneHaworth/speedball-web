@@ -1,4 +1,5 @@
 import type { RoomStatus } from '../net/roomClient.ts';
+import { SMOG_DEFAULTS, STEEL_DEFAULTS } from '../render/arenaDefaults.ts';
 import type { ArenaTheme, GoalStyle } from '../render/arenaScene.ts';
 import type { AnimKey } from '../render/characterRig.ts';
 import { INDICATOR_STYLES, type IndicatorStyle } from '../render/playerIndicator.ts';
@@ -146,16 +147,16 @@ export class GameHUD {
 
           <div class="section-title">GROUND SMOG</div>
           <div class="slider-row">
-            <div class="slider-head"><span>Density</span><span id="val-smoke-density">0.15</span></div>
-            <input type="range" id="sl-smoke-density" min="0" max="1.4" step="0.05" value="0.15" />
+            <div class="slider-head"><span>Density</span><span id="val-smoke-density"></span></div>
+            <input type="range" id="sl-smoke-density" min="0" max="1.4" step="0.05" value="${SMOG_DEFAULTS.density}" />
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span>Drift Speed</span><span id="val-smoke-speed">0.20x</span></div>
-            <input type="range" id="sl-smoke-speed" min="0" max="3" step="0.1" value="0.2" />
+            <div class="slider-head"><span>Drift Speed</span><span id="val-smoke-speed"></span></div>
+            <input type="range" id="sl-smoke-speed" min="0" max="3" step="0.1" value="${SMOG_DEFAULTS.speed}" />
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span>Smog Height</span><span id="val-smoke-height">0.20m</span></div>
-            <input type="range" id="sl-smoke-height" min="0.2" max="1.6" step="0.04" value="0.20" />
+            <div class="slider-head"><span>Smog Height</span><span id="val-smoke-height"></span></div>
+            <input type="range" id="sl-smoke-height" min="0.2" max="1.6" step="0.04" value="${SMOG_DEFAULTS.height}" />
           </div>
         </div>
 
@@ -253,24 +254,24 @@ export class GameHUD {
 
         <div class="section-title" style="margin-top:4px;">STEEL DECK (POM)</div>
         <div class="slider-row">
-          <div class="slider-head"><span>Tile Gap / Padding</span><span id="val-tile-gap">1.4px</span></div>
-          <input type="range" id="sl-tile-gap" min="0.8" max="12.0" step="0.2" value="1.4" />
+          <div class="slider-head"><span>Tile Gap / Padding</span><span id="val-tile-gap"></span></div>
+          <input type="range" id="sl-tile-gap" min="0.8" max="12.0" step="0.2" value="${STEEL_DEFAULTS.tileGap}" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Floor Depth (POM)</span><span id="val-pom">0.06m</span></div>
-          <input type="range" id="sl-pom" min="0" max="0.16" step="0.005" value="0.06" />
+          <div class="slider-head"><span>Floor Depth (POM)</span><span id="val-pom"></span></div>
+          <input type="range" id="sl-pom" min="0" max="0.16" step="0.005" value="${STEEL_DEFAULTS.pomDepth}" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Bevel Sharpness</span><span id="val-bevel">0.35x</span></div>
-          <input type="range" id="sl-bevel" min="0" max="3.0" step="0.05" value="0.35" />
+          <div class="slider-head"><span>Bevel Sharpness</span><span id="val-bevel"></span></div>
+          <input type="range" id="sl-bevel" min="0" max="3.0" step="0.05" value="${STEEL_DEFAULTS.bevel}" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Trench Darkness</span><span id="val-ao">0.35</span></div>
-          <input type="range" id="sl-ao" min="0" max="1.0" step="0.05" value="0.35" />
+          <div class="slider-head"><span>Trench Darkness</span><span id="val-ao"></span></div>
+          <input type="range" id="sl-ao" min="0" max="1.0" step="0.05" value="${STEEL_DEFAULTS.cavityAo}" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Steel Roughness</span><span id="val-rough">2.00x</span></div>
-          <input type="range" id="sl-rough" min="0.45" max="2.20" step="0.05" value="2.00" />
+          <div class="slider-head"><span>Steel Roughness</span><span id="val-rough"></span></div>
+          <input type="range" id="sl-rough" min="0.45" max="2.20" step="0.05" value="${STEEL_DEFAULTS.roughScale}" />
         </div>
 
         <div class="section-title" style="margin-top:4px;">DECK DETAIL</div>
@@ -400,6 +401,7 @@ export class GameHUD {
     const bindSlider = (id: string, valId: string, fmt: (v: number) => string, fn: (v: number) => void) => {
       const sl = this.root.querySelector<HTMLInputElement>(id)!;
       const vl = this.root.querySelector<HTMLElement>(valId)!;
+      vl.textContent = fmt(sl.valueAsNumber);
       sl.addEventListener('input', () => {
         const v = Number(sl.value);
         vl.textContent = fmt(v);
@@ -476,13 +478,9 @@ export class GameHUD {
     bindSlider('#sl-decal-opacity', '#val-decal-opacity', (v) => v.toFixed(2), (v) => cb.onLightingChange('decalOpacity', v));
     bindSlider('#sl-bolts', '#val-bolts', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('bolts', v));
 
-    // Debounce procedural Tile Gap re-bake slightly while dragging so dragging stays 100% buttery!
-    const slGap = this.root.querySelector<HTMLInputElement>('#sl-tile-gap')!;
-    const vlGap = this.root.querySelector<HTMLElement>('#val-tile-gap')!;
+    // Only rebake the texture once the slider settles.
     let gapTimer: number | undefined;
-    slGap.addEventListener('input', () => {
-      const v = Number(slGap.value);
-      vlGap.textContent = `${v.toFixed(1)}px`;
+    bindSlider('#sl-tile-gap', '#val-tile-gap', (v) => `${v.toFixed(1)}px`, (v) => {
       window.clearTimeout(gapTimer);
       gapTimer = window.setTimeout(() => cb.onLightingChange('tileGap', v), 90);
     });

@@ -87,7 +87,7 @@ export class DeckFloor {
   private decalOpacity = 0.3;
 
   constructor(u: DeckUniforms) {
-    this.tex = createDeckTextures(1.4);
+    this.tex = createDeckTextures();
 
     const rng = makeRng(4242);
     for (let i = 0; i < DECK_COLS * DECK_ROWS; i++) {

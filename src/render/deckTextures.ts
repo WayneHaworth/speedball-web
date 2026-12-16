@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { STEEL_DEFAULTS } from './arenaDefaults.ts';
 
 /**
  * Tiling deck panel atlas.
@@ -72,7 +73,7 @@ function makeValueNoise(seed: number, size: number) {
   };
 }
 
-export function createDeckTextures(initialSeamGap = 1.4): DeckTextures {
+export function createDeckTextures(initialSeamGap = STEEL_DEFAULTS.tileGap): DeckTextures {
   const S = DECK_CELL;
   const A = DECK_ATLAS;
   const pxScale = S / (1024 / DECK_COLS); // old whole-pitch texture had ~170 px per panel
@@ -118,7 +119,7 @@ export function createDeckTextures(initialSeamGap = 1.4): DeckTextures {
   }
 
   const rebake = (seamGap: number) => {
-    const gapOuter = Math.max(1.2, seamGap) * pxScale; // seam half-width on each panel edge
+    const gapOuter = Math.max(0.8, seamGap) * pxScale; // seam half-width on each panel edge
     const gapInner = gapOuter * 0.32;
     const insetDist = Math.max(gapOuter + 14 * pxScale, 22 * pxScale);
     const pocketR = BOLT_POCKET_R * S;

@@ -770,6 +770,8 @@ async function bootstrap(): Promise<void> {
       isHumanCarrier ? carrier.facingZ : 0,
     );
 
+    arena.updateStandVisibility(cameraRig.camera.position);
+
     // Update HUD
     hud.update(rawDt, renderSnap);
 

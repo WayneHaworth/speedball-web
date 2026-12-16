@@ -28,6 +28,7 @@ import {
   WALL_HEIGHT,
 } from '../sim/constants.ts';
 import type { BallState, SimEvent } from '../sim/types.ts';
+import { SHOW_LEGACY_STANDS, SMOG_DEFAULTS, STEEL_DEFAULTS } from './arenaDefaults.ts';
 import { DeckFloor } from './deckFloor.ts';
 import { HarborArena } from './harborArena.ts';
 import {
@@ -120,14 +121,14 @@ export class ArenaScene {
 
   // Live lighting, smoke & floor POM/material tuning parameters
   floodTrackBall = true;
-  smokeDensity = 0.15;
-  smokeSpeed = 0.2;
-  smokeHeight = 0.20;
+  smokeDensity = SMOG_DEFAULTS.density;
+  smokeSpeed = SMOG_DEFAULTS.speed;
+  smokeHeight = SMOG_DEFAULTS.height;
   private deck: DeckFloor;
-  private pomDepthUniform = uniform(0.06);
-  private bevelStrengthUniform = uniform(0.35);
-  private cavityAoUniform = uniform(0.35);
-  private floorRoughScaleUniform = uniform(2.00);
+  private pomDepthUniform = uniform(STEEL_DEFAULTS.pomDepth);
+  private bevelStrengthUniform = uniform(STEEL_DEFAULTS.bevel);
+  private cavityAoUniform = uniform(STEEL_DEFAULTS.cavityAo);
+  private floorRoughScaleUniform = uniform(STEEL_DEFAULTS.roughScale);
   private smokeWindAngle = (338 * Math.PI) / 180;
   private time = 0;
 
@@ -212,7 +213,7 @@ export class ArenaScene {
     this.group.add(this.openPitchGroup);
     this.buildWallsAndGoals();
     this.buildOpenPitchGoalsAndCurbs();
-    buildStadiumBowlAndGantries(this.stadiumBowlGroup);
+    if (SHOW_LEGACY_STANDS) buildStadiumBowlAndGantries(this.stadiumBowlGroup);
     this.harborArena = new HarborArena(this.group);
     this.setArenaTheme('harbor');
 
@@ -484,6 +485,10 @@ export class ArenaScene {
     this.sceneRef.fog = new THREE.FogExp2(0x182230, 0.0065);
     this.keyLight.color.setHex(isHarbor ? 0xfff0e0 : 0xe6efff);
     this.ambientLight.color.setHex(0x9db8dc);
+  }
+
+  updateStandVisibility(camera: THREE.Vector3): void {
+    if (this.harborArena.group.visible) this.harborArena.grandstand?.updateVisibility(camera);
   }
 
   setScoreboard(scoreBlue: number, scoreRed: number): void {
