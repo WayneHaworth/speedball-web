@@ -1,3 +1,4 @@
+import type { CourtWear } from './courtWear.ts';
 import * as THREE from 'three';
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import {
@@ -151,7 +152,7 @@ function buildGlass(parent: THREE.Group, cutTargets: THREE.Vector4[]): void {
 
 // Keep the existing stadium lights and reflections. Add only the small-scale
 // contact shading and LED spill that the pitch-wide shadow maps cannot resolve.
-function finishBoards(model: THREE.Object3D, cutTargets: THREE.Vector4[]): void {
+function finishBoards(model: THREE.Object3D, cutTargets: THREE.Vector4[], wear: CourtWear): void {
   const { keepAlpha, ditherThreshold, rimGlow } = buildCutawayNodes(cutTargets);
   const p = positionWorld;
   const side = abs(p.x);
@@ -166,6 +167,7 @@ function finishBoards(model: THREE.Object3D, cutTargets: THREE.Vector4[]): void 
   const lightDistance = abs(p.y.sub(0.14));
   const spill = lightDistance.mul(-21).exp();
   const grain = mx_noise_float(p.mul(42));
+  const impact = wear.boardMask(p);
 
   model.traverse(obj => {
     if (!(obj instanceof THREE.Mesh)) return;
@@ -213,8 +215,8 @@ function finishBoards(model: THREE.Object3D, cutTargets: THREE.Vector4[]): void 
         albedo = albedo.mul(groove.mul(-0.42).sub(core.mul(0.40)).add(rim.mul(0.14)).add(1));
         roughness = roughness.add(groove.mul(0.24));
       }
-      mat.colorNode = albedo;
-      mat.roughnessNode = roughness;
+      mat.colorNode = albedo.mul(impact.mul(paint ? -0.74 : -0.5).add(1));
+      mat.roughnessNode = roughness.add(impact.mul(0.26)).min(1);
     }
     if (base || rail) {
       const visible = smoothstep(0.0, 0.085, gap);
@@ -286,7 +288,7 @@ export class HarborArena {
     () => new THREE.Vector4(0, 1, 0, 0),
   );
 
-  constructor(parent: THREE.Group) {
+  constructor(parent: THREE.Group, private readonly wear: CourtWear) {
     parent.add(this.group);
     this.group.visible = false;
 
@@ -337,8 +339,8 @@ export class HarborArena {
         loader.loadAsync(`${ASSET_BASE}assets/models/goal_harbor.glb`),
       ]);
 
-      finishBoards(straightGltf.scene, this.cutTargets);
-      finishBoards(cornerGltf.scene, this.cutTargets);
+      finishBoards(straightGltf.scene, this.cutTargets, this.wear);
+      finishBoards(cornerGltf.scene, this.cutTargets, this.wear);
       buildGlass(this.group, this.cutTargets);
 
       // Build the perimeter with rotations only. Each end model contains

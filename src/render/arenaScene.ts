@@ -1,3 +1,4 @@
+import { CourtWear } from './courtWear.ts';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, SpriteNodeMaterial } from 'three/webgpu';
 import {
@@ -20,6 +21,7 @@ import {
   uniform,
   uv,
   vec2,
+  vec3,
   vec4,
 } from 'three/tsl';
 import {
@@ -43,7 +45,6 @@ import {
 } from './stadiumBuilder.ts';
 import {
   createChainLinkTexture,
-  createContactShadowTexture,
   createHexForcefieldTexture,
   createLaserCurtainTexture,
   createLedRibbonTexture,
@@ -86,7 +87,7 @@ export class ArenaScene {
   readonly group = new THREE.Group();
   readonly ballMesh: THREE.Mesh;
   readonly ballGlow: THREE.PointLight;
-  readonly ballMat: THREE.MeshStandardMaterial;
+  readonly ballMat: MeshStandardNodeMaterial;
   readonly trailLine: THREE.Line;
   readonly ambientLight: THREE.HemisphereLight;
   readonly keyLight: THREE.DirectionalLight;
@@ -140,6 +141,7 @@ export class ArenaScene {
 
   // Live lighting & floor material tuning parameters
   floodTrackBall = true;
+  readonly wear = new CourtWear();
   private deck: DeckFloor;
   private bevelStrengthUniform = uniform(STEEL_DEFAULTS.bevel);
   private floorRoughScaleUniform = uniform(STEEL_DEFAULTS.roughScale);
@@ -167,7 +169,6 @@ export class ArenaScene {
     this.keyLight.shadow.camera.far = 62;
     this.keyLight.shadow.bias = -0.0004;
     this.keyLight.shadow.normalBias = 0.032;
-    this.keyLight.shadow.radius = 2.2;
     this.group.add(this.keyLight);
 
     // Cool back/rim light from the far end so players read with a bright edge against the deck
@@ -202,11 +203,12 @@ export class ArenaScene {
     this.ballSpot.target = this.ballSpotTarget;
     this.group.add(this.ballSpot);
 
-    // 2. Futuristic Sports Court Floor (Pro Vinyl default / Neo Court toggle + analytic contact AO & scuffs)
+    // 2. Futuristic Sports Court Floor (Neo Court / Pro Vinyl with analytic contact AO)
     this.deck = new DeckFloor({
       bevel: this.bevelStrengthUniform,
       roughScale: this.floorRoughScaleUniform,
-    });
+    }, this.wear);
+    this.setFloorShadowBoost(this.deck.shadowBoost.value);
     this.group.add(this.deck.group);
 
     // Outer perimeter apron (matched to Neo Court default)
@@ -226,7 +228,7 @@ export class ArenaScene {
     this.buildWallsAndGoals();
     this.buildOpenPitchGoalsAndCurbs();
     if (SHOW_LEGACY_STANDS) buildStadiumBowlAndGantries(this.stadiumBowlGroup);
-    this.harborArena = new HarborArena(this.group);
+    this.harborArena = new HarborArena(this.group, this.wear);
     this.setArenaTheme('harbor');
 
     // 4. 4 Treaded Bounce Domes + Holographic Pixel Score Counters
@@ -238,13 +240,15 @@ export class ArenaScene {
     this.smokeTex = createSoftSmokeTexture();
 
     // 8. Steel Ball + Fiery Comet Trail + Ball Point Light
-    this.ballMat = new THREE.MeshStandardMaterial({
+    this.ballMat = new MeshStandardNodeMaterial({
       color: 0x525c6b,
       metalness: 0.94,
       roughness: 0.16,
       emissive: new THREE.Color(0xff8424),
       emissiveIntensity: 0,
     });
+    // Retain the hot ball colour and its light on the court without a post-process halo.
+    this.ballMat.mrtNode = mrt({ emissive: vec3(0) });
     this.ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL_RADIUS, 24, 18), this.ballMat);
     this.ballMesh.castShadow = true;
     this.group.add(this.ballMesh);
@@ -294,7 +298,7 @@ export class ArenaScene {
         transparent: true,
         depthWrite: false,
       });
-      mat.mrtNode = mrt({ emissive: vec4(output.rgb.mul(1.8), output.a) });
+      mat.mrtNode = mrt({ emissive: vec4(0, 0, 0, output.a) });
       const mesh = new THREE.Mesh(this.sparkGeo, mat);
       mesh.visible = false;
       mesh.frustumCulled = false;
@@ -564,14 +568,6 @@ export class ArenaScene {
     // Rubbery tyre-style bumpers (matte, dark) like the reference arena
     const drumMat = new THREE.MeshStandardMaterial({ color: 0x2a313b, metalness: 0.25, roughness: 0.72 });
     const lugMat = new THREE.MeshStandardMaterial({ color: 0x1b2028, metalness: 0.08, roughness: 0.9 });
-    const grimeTex = createContactShadowTexture();
-    const grimeMat = new THREE.MeshBasicMaterial({
-      map: grimeTex,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-      fog: false,
-    });
 
     for (const d of BOUNCE_DOMES) {
       const g = new THREE.Group();
@@ -604,25 +600,18 @@ export class ArenaScene {
       eye.position.y = 0.94;
       g.add(eye);
 
-      // Holographic pixel-matrix hit counter floating above dome (writes cleanly into MRT emissive!)
+      // The counter is UI. Only the physical lamp underneath contributes to bloom.
       const holoMat = new SpriteNodeMaterial({
         map: getHoloDigitTexture(0),
         color: new THREE.Color(0x9ceeff),
         transparent: true,
-        blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      holoMat.mrtNode = mrt({ emissive: vec4(output.rgb.mul(2.2), output.a) });
+      holoMat.mrtNode = mrt({ emissive: vec4(0, 0, 0, output.a) });
       const holo = new THREE.Sprite(holoMat);
       holo.position.y = 1.65;
       holo.scale.set(0.85, 1.05, 1);
       g.add(holo);
-
-      // Ground grime shadow ring
-      const grime = new THREE.Mesh(new THREE.PlaneGeometry(d.radius * 3.1, d.radius * 3.1), grimeMat);
-      grime.rotation.x = -Math.PI / 2;
-      grime.position.y = 0.012;
-      g.add(grime);
 
       this.group.add(g);
       this.domes.push({ group: g, eyeMat, holoSprite: holo, flash: 0, lastHits: 0 });
@@ -907,6 +896,11 @@ export class ArenaScene {
     this.keyLight.intensity = val;
   }
 
+  setFloorShadowBoost(amount: number): void {
+    this.deck.shadowBoost.value = amount;
+    this.keyLight.shadow.radius = 2.2 + 2.3 * Math.min(1, amount / 0.36);
+  }
+
   setKeyShadowEnabled(enabled: boolean): void {
     // WebGPURenderer reads shadow.intensity as a live GPU uniform (toggling castShadow after compile leaves stale depth!)
     this.keyLight.shadow.intensity = enabled ? 1.0 : 0.0;
@@ -934,26 +928,6 @@ export class ArenaScene {
     this.deck.tintVar.value = v;
   }
 
-  setDeckGrime(v: number): void {
-    this.deck.grime.value = v;
-  }
-
-  setDeckGrimeOpacity(v: number): void {
-    this.deck.grimeOpacity.value = v;
-  }
-
-  setDeckGrimeScale(v: number): void {
-    this.deck.grimeScale.value = v;
-  }
-
-  setDeckDecals(n: number): void {
-    this.deck.setDecalCount(n);
-  }
-
-  setDeckDecalOpacity(v: number): void {
-    this.deck.setDecalOpacity(v);
-  }
-
   setBevelStrength(val: number): void {
     this.bevelStrengthUniform.value = val;
   }
@@ -970,6 +944,10 @@ export class ArenaScene {
       apronMat.metalness = 0.06;
       apronMat.roughness = 0.44;
     }
+  }
+
+  setFloorReflection(val: number): void {
+    this.deck.setReflection(val);
   }
 
   setFloorRoughness(val: number): void {

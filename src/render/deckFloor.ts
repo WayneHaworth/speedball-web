@@ -1,5 +1,6 @@
+import type { CourtWear } from './courtWear.ts';
 import * as THREE from 'three';
-import { MeshStandardNodeMaterial } from 'three/webgpu';
+import { MeshPhysicalNodeMaterial } from 'three/webgpu';
 import {
   abs,
   cameraViewMatrix,
@@ -16,6 +17,9 @@ import {
   mix,
   mx_fractal_noise_float,
   mx_noise_float,
+  mrt,
+  output,
+  property,
   positionWorld,
   smoothstep,
   texture as tslTexture,
@@ -27,7 +31,7 @@ import {
 } from 'three/tsl';
 import { BOUNCE_DOMES, GOAL_HALF_W, PITCH_HALF_L, PITCH_HALF_W } from '../sim/constants.ts';
 import type { BallState, PlayerState } from '../sim/types.ts';
-import { STEEL_DEFAULTS } from './arenaDefaults.ts';
+import { GROUNDING_DEFAULTS, STEEL_DEFAULTS } from './arenaDefaults.ts';
 
 type FloatUniform = ReturnType<typeof uniform<number>>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -132,42 +136,20 @@ function createCourtMicroTexture(): THREE.DataTexture {
   return tex;
 }
 
-type DecalKind = 0 | 1 | 2 | 3; // skid, scuff, scorch, oil
-interface DecalSpot {
-  kind: DecalKind;
-  x: number;
-  z: number;
-  rot: number;
-  sx: number;
-  sz: number;
-}
-
-const DECAL_STYLE_CONFIG: Record<FloorStyle, { opacityScale: number; allowedKinds: [boolean, boolean, boolean, boolean] }> = {
-  vinyl: { opacityScale: 0.55, allowedKinds: [true, true, false, false] },
-  neo: { opacityScale: 0.24, allowedKinds: [true, true, false, false] },
-};
-
 export class DeckFloor {
   readonly group = new THREE.Group();
   readonly tintVar = uniform(0.6);
-  readonly grime = uniform(0.4);
-  readonly grimeScale = uniform(1 / 9.5);
-  /** How dark the grime gets where it lies (Grime controls how much area it covers). */
-  readonly grimeOpacity = uniform(0.8);
+  readonly shadowBoost = uniform(GROUNDING_DEFAULTS.shadowBoost);
   /** Live toggle (0 = off, 1 = on) for zero-cost analytic floor contact AO across all floor styles. */
   readonly contactAoEnabled = uniform(1);
 
   private style: FloorStyle = 'neo';
   private floorMesh: THREE.Mesh;
-  private materials: Record<FloorStyle, MeshStandardNodeMaterial>;
+  private materials: Record<FloorStyle, MeshPhysicalNodeMaterial>;
   private microTex: THREE.DataTexture;
   private occluderVecs: THREE.Vector4[] = [];
-  private decalMeshes: THREE.InstancedMesh[] = [];
-  private decalSpots: DecalSpot[] = [];
-  private decalCount = 12;
-  private decalOpacity = 0.3;
 
-  constructor(u: DeckUniforms) {
+  constructor(u: DeckUniforms, private readonly wear: CourtWear) {
     this.microTex = createCourtMicroTexture();
 
     for (let i = 0; i < MAX_OCCLUDERS; i++) {
@@ -179,6 +161,19 @@ export class DeckFloor {
       neo: this.buildNeoMaterial(u),
     };
 
+    // The key is our sole shadow caster. Reuse its visibility after lighting so
+    // unshadowed stadium fill can't wash out the cast silhouette on the deck.
+    for (const mat of Object.values(this.materials)) {
+      const blocked = property('float');
+      // Three r174 passes the visibility node even though its type omits the argument.
+      mat.receivedShadowNode = (visibility: AnyNode = float(1)) => {
+        blocked.assign(visibility.r.oneMinus());
+        return visibility;
+      };
+      const shade = blocked.mul(this.shadowBoost).oneMinus();
+      mat.mrtNode = mrt({ output: vec4(output.rgb.mul(shade), output.a) });
+    }
+
     this.floorMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(PITCH_HALF_W * 2, PITCH_HALF_L * 2),
       this.materials[this.style],
@@ -186,9 +181,10 @@ export class DeckFloor {
     this.floorMesh.rotation.x = -Math.PI / 2;
     this.floorMesh.receiveShadow = true;
     this.group.add(this.floorMesh);
+  }
 
-    this.buildDecals();
-    this.applyStyleVisibility();
+  setReflection(strength: number): void {
+    for (const material of Object.values(this.materials)) material.specularIntensity = strength;
   }
 
   getStyle(): FloorStyle {
@@ -199,15 +195,6 @@ export class DeckFloor {
     if (this.style === style) return;
     this.style = style;
     this.floorMesh.material = this.materials[style];
-    this.applyStyleVisibility();
-  }
-
-  private applyStyleVisibility(): void {
-    const cfg = DECAL_STYLE_CONFIG[this.style];
-    for (let k = 0; k < this.decalMeshes.length; k++) {
-      this.decalMeshes[k].visible = cfg.allowedKinds[k];
-      (this.decalMeshes[k].material as THREE.MeshStandardMaterial).opacity = this.decalOpacity * cfg.opacityScale;
-    }
   }
 
   // ---------- Shared TSL helpers (contact AO & SDF pitch markings) ----------
@@ -217,7 +204,7 @@ export class DeckFloor {
   }
 
   /**
-   * Zero-cost analytic contact AO shared identically across all 4 floor materials:
+   * Analytic contact AO for both court finishes covers
    * perimeter walls, goal jambs, 4 bounce domes, and the 10 dynamic player + ball occluders.
    */
   private buildContactAo(p: AnyNode): AnyNode {
@@ -320,14 +307,13 @@ export class DeckFloor {
   }
 
   // ---------- 1. PRO VINYL (Deep slate-navy satin athletic polyurethane court — DEFAULT) ----------
-  private buildVinylMaterial(u: DeckUniforms): MeshStandardNodeMaterial {
-    const mat = new MeshStandardNodeMaterial();
+  private buildVinylMaterial(u: DeckUniforms): MeshPhysicalNodeMaterial {
+    const mat = new MeshPhysicalNodeMaterial({ specularIntensity: STEEL_DEFAULTS.reflection });
     const wp = positionWorld;
     const p = vec2(wp.x, wp.z);
     const aa = (d: AnyNode) => this.aa(d);
 
-    // Normalize live HUD roughScale slider so default (0.45) sits right at ideal satin polyurethane sheen
-    const roughFactor = u.roughScale.div(float(STEEL_DEFAULTS.roughScale));
+    const roughFactor = u.roughScale.div(0.45);
 
     // Inner court vs slightly deeper outer apron border
     const courtHalfW = PITCH_HALF_W - 1.35;
@@ -359,29 +345,13 @@ export class DeckFloor {
     // Hairline specular catch & subtle weld crease
     baseCol = baseCol.mul(float(1).sub(seamCore.mul(0.09)).add(seamEdge.sub(seamCore).mul(0.055)));
 
-    // Subtle mipmapped rubbery micro-pebble grain + broad multi-scale wear / scuff roughness sheen
+    // Subtle mipmapped rubbery micro-pebble grain + broad sheen
     const micro = tslTexture(this.microTex, p.mul(0.85));
     const microN = micro.xy.mul(2).sub(1);
     const microGrain = micro.z.sub(0.5);
 
     const broadSheen = mx_fractal_noise_float(vec3(wp.x, float(0.0), wp.z).mul(0.16), 3, 2.0, 0.5);
-    const medWear = mx_fractal_noise_float(vec3(wp.x, float(4.3), wp.z).mul(0.52), 3, 2.0, 0.5);
-    // Faint shoe scuff / directional drag streaks
-    const scuffA = smoothstep(0.42, 0.78, mx_noise_float(vec3(wp.x.mul(1.8), float(1.1), wp.z.mul(0.32))));
-    const scuffB = smoothstep(0.46, 0.80, mx_noise_float(vec3(wp.x.mul(0.38), float(7.2), wp.z.mul(1.65))));
-    const scuffMask = clamp(scuffA.mul(0.55).add(scuffB.mul(0.45)), 0, 1).mul(0.38);
-
-    // Subtle grime/wear response if user dials grime slider
-    const grimeNoise = clamp(
-      mx_fractal_noise_float(vec3(wp.x, float(2.1), wp.z).mul(this.grimeScale), 3, 2.0, 0.5).mul(0.9).add(0.2),
-      0,
-      1,
-    );
-    const wearPatina = clamp(grimeNoise.mul(this.grime).mul(this.grimeOpacity).mul(0.24), 0, 0.45);
-
     let albedo: AnyNode = baseCol.mul(float(1).add(microGrain.mul(0.028)).add(broadSheen.mul(0.025)));
-    albedo = mix(albedo, albedo.mul(vec3(1.06, 1.07, 1.09)), scuffMask.mul(0.22));
-    albedo = mix(albedo, albedo.mul(vec3(0.76, 0.78, 0.82)), wearPatina);
 
     // Short white court hash ticks along the inner sidelines (inspired by the reference photo!)
     let ticksM: AnyNode = float(0);
@@ -398,30 +368,27 @@ export class DeckFloor {
     const blueM = m.blueM.mul(0.94);
     const yellowM = m.yellowM.mul(0.90);
 
-    const paintWear = float(1).sub(wearPatina.mul(0.3));
-    albedo = mix(albedo, color(0xb4c0d0), whiteM.mul(paintWear));
-    albedo = mix(albedo, color(0xd84c52), redM.mul(paintWear));
-    albedo = mix(albedo, color(0x4298e0), blueM.mul(paintWear));
-    albedo = mix(albedo, color(0xdab83e), yellowM.mul(paintWear));
-    const paint = max(max(whiteM, yellowM), max(redM, blueM));
+    const wear = this.wear.floorMask(p);
+    albedo = mix(albedo, color(0xb4c0d0), whiteM.mul(wear.paint));
+    albedo = mix(albedo, color(0xd84c52), redM.mul(wear.paint));
+    albedo = mix(albedo, color(0x4298e0), blueM.mul(wear.paint));
+    albedo = mix(albedo, color(0xdab83e), yellowM.mul(wear.paint));
+    const paint = max(max(whiteM, yellowM), max(redM, blueM)).mul(wear.paint);
 
     const fullContactAo = this.buildContactAo(p);
     const seamAo = float(1).sub(seamCore.mul(0.14));
 
-    // Broad soft satin sheen (0.35..0.47 range at default slider) with subtle scuff/weld roughness variation
+    // Satin sheen with a slight change at the welds
     const vinylRough = float(0.38)
       .add(broadSheen.mul(0.065))
-      .add(medWear.mul(0.04))
       .add(microGrain.mul(0.035))
-      .add(scuffMask.mul(0.09))
-      .add(wearPatina.mul(0.14))
       .sub(seamEdge.sub(seamCore).mul(0.045));
 
-    mat.colorNode = albedo.mul(mix(float(1), fullContactAo, 0.34));
+    mat.colorNode = albedo.mul(wear.colour).mul(mix(float(1), fullContactAo, 0.34));
     mat.aoNode = clamp(seamAo.mul(fullContactAo), 0.14, 1.0);
     // Painted court lines stay dead-matte (0.96) so overhead floods never make paint glare like neon!
     mat.roughnessNode = clamp(
-      mix(vinylRough.mul(roughFactor), float(0.96), paint)
+      mix(vinylRough.mul(roughFactor).add(wear.roughness), float(0.96), paint)
         .add(float(1).sub(fullContactAo).mul(0.28)),
       0.12,
       0.98,
@@ -444,13 +411,13 @@ export class DeckFloor {
   }
 
   // ---------- 2. NEO COURT (Ultra-clean high-contrast esports / Olympic polyurethane court) ----------
-  private buildNeoMaterial(u: DeckUniforms): MeshStandardNodeMaterial {
-    const mat = new MeshStandardNodeMaterial();
+  private buildNeoMaterial(u: DeckUniforms): MeshPhysicalNodeMaterial {
+    const mat = new MeshPhysicalNodeMaterial({ specularIntensity: STEEL_DEFAULTS.reflection });
     const wp = positionWorld;
     const p = vec2(wp.x, wp.z);
     const aa = (d: AnyNode) => this.aa(d);
 
-    const roughFactor = u.roughScale.div(float(STEEL_DEFAULTS.roughScale));
+    const roughFactor = u.roughScale.div(0.45);
 
     // Sleek high-contrast dark graphite-indigo court (#1b2130) + darker outer apron (#141925)
     const courtHalfW = PITCH_HALF_W - 1.2;
@@ -475,21 +442,10 @@ export class DeckFloor {
 
     const broadSheen = mx_fractal_noise_float(vec3(wp.x, float(0.0), wp.z).mul(0.14), 3, 2.0, 0.5);
     const subtleWave = mx_noise_float(vec3(wp.x, float(6.1), wp.z).mul(0.42));
-    const wearPatina = clamp(
-      mx_fractal_noise_float(vec3(wp.x, float(1.7), wp.z).mul(this.grimeScale), 3, 2.0, 0.5)
-        .mul(0.75)
-        .add(0.2)
-        .mul(this.grime)
-        .mul(this.grimeOpacity)
-        .mul(0.16),
-      0,
-      0.32,
-    );
-
+    const wear = this.wear.floorMask(p);
     let albedo: AnyNode = baseCol.mul(
       float(1).add(microGrain.mul(0.018)).add(broadSheen.mul(0.025).mul(this.tintVar)),
     );
-    albedo = mix(albedo, albedo.mul(vec3(0.8, 0.82, 0.86)), wearPatina);
 
     // Clean, minimal pro-court center graphic: single subtle inner ring framing the kickoff spot
     const rCenter = length(p);
@@ -507,26 +463,25 @@ export class DeckFloor {
     const blueM = m.blueM.mul(0.96);
     const yellowM = m.yellowM.mul(0.94);
 
-    albedo = mix(albedo, color(0xa6b2c2), whiteM);
-    albedo = mix(albedo, color(0xd84650), redM);
-    albedo = mix(albedo, color(0x3a94de), blueM);
-    albedo = mix(albedo, color(0xdcb83c), yellowM);
-    const paint = max(max(whiteM, yellowM), max(redM, blueM));
+    albedo = mix(albedo, color(0xa6b2c2), whiteM.mul(wear.paint));
+    albedo = mix(albedo, color(0xd84650), redM.mul(wear.paint));
+    albedo = mix(albedo, color(0x3a94de), blueM.mul(wear.paint));
+    albedo = mix(albedo, color(0xdcb83c), yellowM.mul(wear.paint));
+    const paint = max(max(whiteM, yellowM), max(redM, blueM)).mul(wear.paint);
 
     const fullContactAo = this.buildContactAo(p);
 
-    // Smooth satin polyurethane (0.33..0.44 at default slider) with broad soft specular roll-off
+    // Smooth satin polyurethane with broad soft specular roll-off
     const neoRough = float(0.36)
       .add(broadSheen.mul(0.055))
       .add(subtleWave.mul(0.03))
-      .add(microGrain.mul(0.025))
-      .add(wearPatina.mul(0.14));
+      .add(microGrain.mul(0.025));
 
-    mat.colorNode = albedo.mul(mix(float(1), fullContactAo, 0.34));
+    mat.colorNode = albedo.mul(wear.colour).mul(mix(float(1), fullContactAo, 0.34));
     mat.aoNode = clamp(fullContactAo, 0.14, 1.0);
     // Painted court lines stay dead-matte (0.96) — flat painted stripes, zero glossy glare!
     mat.roughnessNode = clamp(
-      mix(neoRough.mul(roughFactor), float(0.96), paint)
+      mix(neoRough.mul(roughFactor).add(wear.roughness), float(0.96), paint)
         .add(float(1).sub(fullContactAo).mul(0.28)),
       0.12,
       0.98,
@@ -540,167 +495,6 @@ export class DeckFloor {
     mat.normalNode = cameraViewMatrix.mul(vec4(nWorld, 0)).xyz.normalize();
 
     return mat;
-  }
-
-  // ---------- Decals (skids, scuffs, scorch, oil) ----------
-  private buildDecals(): void {
-    const S = 512;
-    const c = document.createElement('canvas');
-    c.width = S * 2;
-    c.height = S * 2;
-    const g = c.getContext('2d')!;
-    const rng = makeRng(9001);
-
-    // 0: skid marks (two tapered rubber streaks)
-    g.save();
-    g.translate(0, 0);
-    for (const lane of [0.36, 0.64]) {
-      for (let i = 0; i < 70; i++) {
-        const y = S * lane + (rng() - 0.5) * 26;
-        const x0 = S * (0.05 + rng() * 0.1);
-        const x1 = S * (0.85 + rng() * 0.1);
-        g.strokeStyle = `rgba(8,8,10,${0.04 + rng() * 0.06})`;
-        g.lineWidth = 2 + rng() * 4;
-        g.beginPath();
-        g.moveTo(x0, y);
-        g.quadraticCurveTo(S * 0.5, y + (rng() - 0.5) * 14, x1, y + (rng() - 0.5) * 10);
-        g.stroke();
-      }
-    }
-    g.restore();
-
-    // 1: scrape (a bundle of near-parallel light gouges, like studs or a body dragged across the deck)
-    g.save();
-    g.translate(S, 0);
-    const baseAng = -0.25;
-    for (let i = 0; i < 90; i++) {
-      const ang = baseAng + (rng() - 0.5) * 0.18;
-      const cx = S * 0.5 + (rng() - 0.5) * S * 0.25;
-      const cy = S * 0.5 + (rng() - 0.5) * S * 0.25;
-      const len = S * (0.15 + rng() * 0.35);
-      // Mostly faint dark gouges; light (bare-metal) strokes kept very weak so they don't flare under floodlights
-      g.strokeStyle = rng() < 0.25 ? `rgba(170,190,214,${0.008 + rng() * 0.014})` : `rgba(6,8,12,${0.025 + rng() * 0.035})`;
-      g.lineWidth = 0.8 + rng() * 1.6;
-      g.beginPath();
-      g.moveTo(cx - Math.cos(ang) * len * 0.5, cy - Math.sin(ang) * len * 0.5);
-      g.lineTo(cx + Math.cos(ang) * len * 0.5, cy + Math.sin(ang) * len * 0.5);
-      g.stroke();
-    }
-    g.restore();
-
-    // 2: scorch blast
-    g.save();
-    g.translate(0, S);
-    for (let i = 0; i < 40; i++) {
-      const x = S * 0.5 + (rng() - 0.5) * S * 0.35;
-      const y = S * 0.5 + (rng() - 0.5) * S * 0.35;
-      const r = S * (0.08 + rng() * 0.2);
-      const grd = g.createRadialGradient(x, y, 0, x, y, r);
-      grd.addColorStop(0, `rgba(12,9,6,${0.12 + rng() * 0.1})`);
-      grd.addColorStop(1, 'rgba(12,9,6,0)');
-      g.fillStyle = grd;
-      g.fillRect(0, 0, S, S);
-    }
-    g.restore();
-
-    // 3: oil / fluid stain
-    g.save();
-    g.translate(S, S);
-    for (let i = 0; i < 26; i++) {
-      const x = S * 0.5 + (rng() - 0.5) * S * 0.4;
-      const y = S * 0.5 + (rng() - 0.5) * S * 0.4;
-      const r = S * (0.06 + rng() * 0.14);
-      const grd = g.createRadialGradient(x, y, r * 0.5, x, y, r);
-      grd.addColorStop(0, 'rgba(5,6,8,0.16)');
-      grd.addColorStop(1, 'rgba(5,6,8,0)');
-      g.fillStyle = grd;
-      g.fillRect(0, 0, S, S);
-    }
-    g.restore();
-
-    // Bake at double strength so the opacity slider (default 0.5) can go up to 2x heavier than the original look
-    const img = g.getImageData(0, 0, c.width, c.height);
-    for (let i = 3; i < img.data.length; i += 4) img.data[i] = Math.min(255, img.data[i] * 2);
-    g.putImageData(img, 0, 0);
-
-    const decalTex = new THREE.CanvasTexture(c);
-    decalTex.colorSpace = THREE.SRGBColorSpace;
-    decalTex.anisotropy = 8;
-
-    const sizes: [number, number][] = [
-      [3.2, 0.9],
-      [1.6, 1.6],
-      [2.2, 2.2],
-      [1.5, 1.5],
-    ];
-    for (let k = 0; k < 4; k++) {
-      const geo = new THREE.PlaneGeometry(1, 1);
-      geo.rotateX(-Math.PI / 2);
-      const uvs = geo.getAttribute('uv') as THREE.BufferAttribute;
-      const cx = k % 2;
-      const cy = Math.floor(k / 2);
-      for (let i = 0; i < uvs.count; i++) {
-        // canvas row 0 is the top; flipY puts canvas top at v=1
-        uvs.setXY(i, (cx + uvs.getX(i)) * 0.5, 1 - (cy + (1 - uvs.getY(i))) * 0.5);
-      }
-      const mat = new THREE.MeshStandardMaterial({
-        map: decalTex,
-        transparent: true,
-        depthWrite: false,
-        roughness: k === 3 ? 0.35 : 0.9,
-        metalness: 0,
-        opacity: this.decalOpacity,
-        polygonOffset: true,
-        polygonOffsetFactor: -4,
-        polygonOffsetUnits: -4,
-      });
-      const mesh = new THREE.InstancedMesh(geo, mat, 80);
-      mesh.receiveShadow = true;
-      mesh.frustumCulled = false;
-      mesh.renderOrder = 1;
-      this.decalMeshes.push(mesh);
-      this.group.add(mesh);
-    }
-
-    const order: DecalKind[] = [0, 1, 0, 2, 1, 0, 3, 1, 0, 2];
-    for (let i = 0; i < 80; i++) {
-      const kind = order[i % order.length];
-      const [w, h] = sizes[kind];
-      const s = 0.75 + rng() * 0.6;
-      this.decalSpots.push({
-        kind,
-        x: (rng() * 2 - 1) * (PITCH_HALF_W - 1.2),
-        z: (rng() * 2 - 1) * (PITCH_HALF_L - 1.5),
-        rot: rng() * Math.PI * 2,
-        sx: w * s,
-        sz: h * s,
-      });
-    }
-    this.setDecalCount(this.decalCount);
-  }
-
-  setDecalCount(n: number): void {
-    this.decalCount = Math.round(n);
-    const counts = [0, 0, 0, 0];
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    for (let i = 0; i < Math.min(this.decalCount, this.decalSpots.length); i++) {
-      const d = this.decalSpots[i];
-      q.setFromAxisAngle(up, d.rot);
-      m.compose(new THREE.Vector3(d.x, 0.004, d.z), q, new THREE.Vector3(d.sx, 1, d.sz));
-      this.decalMeshes[d.kind].setMatrixAt(counts[d.kind]++, m);
-    }
-    for (let k = 0; k < 4; k++) {
-      this.decalMeshes[k].count = counts[k];
-      this.decalMeshes[k].instanceMatrix.needsUpdate = true;
-    }
-  }
-
-  setDecalOpacity(v: number): void {
-    this.decalOpacity = v;
-    const scale = DECAL_STYLE_CONFIG[this.style].opacityScale;
-    for (const m of this.decalMeshes) (m.material as THREE.MeshStandardMaterial).opacity = v * scale;
   }
 
   setOccluders(players: PlayerState[], ball: BallState): void {

@@ -689,8 +689,6 @@ export function getHoloDigitTexture(digit: number): THREE.CanvasTexture {
   const ox = (128 - 5 * cellW) * 0.5;
   const oy = (160 - 7 * cellH) * 0.5;
 
-  ctx.shadowColor = '#70d8ff';
-  ctx.shadowBlur = 14;
   ctx.fillStyle = '#eef8ff';
   for (let r = 0; r < 7; r++) {
     for (let col = 0; col < 5; col++) {

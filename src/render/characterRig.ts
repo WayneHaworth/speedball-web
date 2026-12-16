@@ -24,11 +24,13 @@ import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ARCHETYPE_STATS, type PlayerArchetype } from '../sim/constants.ts';
 import {
   findQuickPassTarget,
-  QUICK_PASS_CHARGE_THRESHOLD,
   raycastPitch2D,
 } from '../sim/gameSim.ts';
 import type { PlayerState } from '../sim/types.ts';
-import { PlayerIndicator, type IndicatorStyle } from './playerIndicator.ts';
+import { MovementInertia } from './movementInertia.ts';
+import { FootPlant, runPlaybackRate } from './footPlant.ts';
+import { GROUNDING_DEFAULTS } from './arenaDefaults.ts';
+import { PlayerIndicator, type IndicatorStyle, type RingDisplay } from './playerIndicator.ts';
 import { createContactShadowTexture, createTeamArmorTexture } from './textures.ts';
 
 export type AnimKey = 'idle' | 'run' | 'throw' | 'dive' | 'knockdown' | 'hit';
@@ -38,15 +40,15 @@ export type AnimKey = 'idle' | 'run' | 'throw' | 'dive' | 'knockdown' | 'hit';
  * is hidden in normal play so it doesn't pull you out of the game. Debug only:
  * add ?debugAim to the URL, or press F8 to toggle at runtime.
  */
-export const AIM_DEBUG = { show: new URLSearchParams(window.location.search).has('debugAim') };
-window.addEventListener('keydown', (e) => {
+export const AIM_DEBUG = { show: new URLSearchParams(globalThis.location?.search).has('debugAim') };
+globalThis.window?.addEventListener('keydown', (e) => {
   if (e.code === 'F8') {
     AIM_DEBUG.show = !AIM_DEBUG.show;
     console.info('[debug] aim UI', AIM_DEBUG.show ? 'on' : 'off');
   }
 });
 
-const ASSET_BASE = import.meta.env.BASE_URL;
+const ASSET_BASE = import.meta.env?.BASE_URL ?? '/';
 
 const ANIM_URLS: Record<AnimKey, string> = {
   idle: `${ASSET_BASE}assets/animations/idle.fbx`,
@@ -74,7 +76,7 @@ export interface LoadedAssets {
  * Preserves target GLB OrientationFix (-90 deg Y) and child bone rest positions so the
  * mesh can NEVER twist, collapse, or squash, while faithfully transferring full mocap!
  */
-function retargetFbxClip(
+export function retargetFbxClip(
   targetRoot: THREE.Object3D,
   targetSkinned: THREE.SkinnedMesh,
   fbxGroup: THREE.Group,
@@ -368,7 +370,7 @@ function retargetFbxClip(
     frameHipWorldDeltas.push(new THREE.Vector3(dHipX, dHipY, dHipZ));
   }
 
-  // Compute exact 3D foot-to-floor grounding correction:
+  // Establish a coarse ankle reference before the post-blend sole correction.
   // - On idle: lock lowest foot Y to restFootY AND lock foot midpoint X/Z to frame 0 so boots NEVER sway or slide!
   // - On throw/hit: lock lowest foot Y to restFootY every frame
   // - On run: align the clip's lowest stance-phase foot to restFootY (keeps natural bounce without floating!)
@@ -418,7 +420,7 @@ function retargetFbxClip(
   return new THREE.AnimationClip(animKey, duration, tracks);
 }
 
-function normalizeCharacterRoot(scene: THREE.Object3D, targetHeight: number): THREE.SkinnedMesh {
+export function normalizeCharacterRoot(scene: THREE.Object3D, targetHeight: number): THREE.SkinnedMesh {
   scene.updateMatrixWorld(true);
   let skinned: THREE.SkinnedMesh | null = null;
   scene.traverse((o) => {
@@ -574,11 +576,13 @@ export class PlayerRigView {
 
   // Shared live toggle & tuning uniforms for character boot AO + view-dependent Fresnel rim light!
   private static readonly charGroundAoEnabled = uniform(1);
-  private static readonly rimStrength = uniform(0.75);
+  private static readonly rimStrength = uniform(GROUNDING_DEFAULTS.rimStrength);
   private static readonly rimPower = uniform(2.8);
   private static readonly rimTeamTint = uniform(1);
   private static readonly rimCustomColor = uniform(new THREE.Color('#a8d4ff'));
   private static bootContactEnabled = true;
+  static plantedFootwork = true;
+  static inertiaEnabled = true;
 
   private readonly hitFlashUniform = uniform(0);
 
@@ -614,7 +618,10 @@ export class PlayerRigView {
   private rightFootBone: THREE.Bone | null = null;
   private rightToeBone: THREE.Bone | null = null;
   private hipsBone: THREE.Bone | null = null;
-  private restFootY = 0.05;
+  private readonly inertia: MovementInertia | null;
+  private readonly planting: FootPlant | null;
+  private readonly restFootY: number;
+  private wasPlanted = true;
   private leftBootShadow: THREE.Mesh;
   private rightBootShadow: THREE.Mesh;
   private bodyShadow: THREE.Mesh;
@@ -646,6 +653,7 @@ export class PlayerRigView {
 
     // Apply Team Blue / Revolver Crimson matte-armor PBR material with zero-cost boot-sole ground AO & underside AO!
     let clonedSkinned: THREE.SkinnedMesh | null = null;
+    let spine: THREE.Bone | null = null, chest: THREE.Bone | null = null, neck: THREE.Bone | null = null;
     modelClone.traverse((obj) => {
       if ((obj as THREE.SkinnedMesh).isSkinnedMesh && !clonedSkinned) {
         clonedSkinned = obj as THREE.SkinnedMesh;
@@ -658,6 +666,9 @@ export class PlayerRigView {
         else if (n === 'rightfoot' && !this.rightFootBone) this.rightFootBone = b;
         else if (n === 'righttoebase' && !this.rightToeBone) this.rightToeBone = b;
         else if (n === 'hips' && !this.hipsBone) this.hipsBone = b;
+        else if (n === 'spine') spine = b;
+        else if (n === 'spine2') chest = b;
+        else if (n === 'neck') neck = b;
       }
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -705,6 +716,10 @@ export class PlayerRigView {
     });
 
     // Bind retargeted animations directly onto the cloned SkinnedMesh (so .bones[...] binds cleanly!)
+    this.root.updateMatrixWorld(true);
+    this.inertia = this.hipsBone && spine && chest && neck
+      ? new MovementInertia(archetype, this.hipsBone, spine, chest, neck) : null;
+    this.planting = clonedSkinned ? FootPlant.create(clonedSkinned, this.leftFootBone, this.rightFootBone) : null;
     this.mixer = new THREE.AnimationMixer(clonedSkinned ?? modelClone);
     const clips = archetype === 'brawler' ? assets.brawlerClips : assets.strikerClips;
     for (const [k, clip] of Object.entries(clips) as [AnimKey, THREE.AnimationClip][]) {
@@ -721,29 +736,12 @@ export class PlayerRigView {
     this.mixer.update(0.016);
     this.root.updateMatrixWorld(true);
 
-    // Calibrate resting planted foot height from the initial idle pose so stride-lift fade is exact
-    const sampleMinFootY = (foot: THREE.Bone | null, toe: THREE.Bone | null): number => {
-      let y = 0.08;
-      if (foot) {
-        foot.getWorldPosition(this.tmpFootW);
-        y = this.tmpFootW.y;
-      }
-      if (toe) {
-        toe.getWorldPosition(this.tmpToeW);
-        y = Math.min(y, this.tmpToeW.y);
-      }
-      return y;
-    };
-    this.restFootY = Math.max(
-      0.01,
-      Math.min(
-        0.24,
-        Math.min(
-          sampleMinFootY(this.leftFootBone, this.leftToeBone),
-          sampleMinFootY(this.rightFootBone, this.rightToeBone),
-        ),
-      ),
-    );
+    // Original footwork measures lift relative to the idle ankle and toe bones.
+    const restHeight = (bone: THREE.Bone | null) => bone?.getWorldPosition(this.tmpFootW).y ?? Infinity;
+    this.restFootY = THREE.MathUtils.clamp(Math.min(
+      restHeight(this.leftFootBone), restHeight(this.leftToeBone),
+      restHeight(this.rightFootBone), restHeight(this.rightToeBone),
+    ), 0.01, 0.24);
 
     // 1. Bone-tracked per-boot crisp contact AO decals + soft torso/stance ambient pool (fog: false!)
     scene.add(this.contactGroup);
@@ -796,7 +794,6 @@ export class PlayerRigView {
           color: col,
           transparent: true,
           opacity: op,
-          blending: THREE.AdditiveBlending,
         }),
       );
       l.frustumCulled = false;
@@ -809,7 +806,7 @@ export class PlayerRigView {
     this.aimConeLeft = makeLine(0xff9e38, 0.65);
     this.aimConeRight = makeLine(0xff9e38, 0.65);
 
-    // Mint-green highlight ring rendered beneath the auto-aim quick-pass target (<35% charge)
+    // Mint-green highlight ring rendered beneath the auto-aim quick-pass target (pass button only)
     this.passTargetRing = new THREE.Mesh(
       new THREE.RingGeometry(0.72, 0.84, 36),
       new THREE.MeshBasicMaterial({
@@ -817,7 +814,6 @@ export class PlayerRigView {
         transparent: true,
         opacity: 0.85,
         side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
     );
@@ -920,15 +916,26 @@ export class PlayerRigView {
       } else if (state.throwAnimTimer > 0) {
         this.playAnim('throw', 0.08, 1.55);
       } else if (hspeed > 0.9) {
-        const spdRatio = Math.max(0.65, Math.min(1.42, (hspeed / 7.6) * 1.12));
+        const spdRatio = runPlaybackRate(this.archetype, hspeed, PlayerRigView.plantedFootwork);
         this.playAnim('run', 0.14, spdRatio);
       } else {
         this.playAnim('idle', 0.18, 1.0);
       }
     }
 
+    this.planting?.restore();
+    this.inertia?.restore();
     this.mixer.update(dt);
     this.updateGroundContacts(dt, state, hspeed, onFootDust);
+  }
+
+  setRingDisplay(display: RingDisplay, slim: boolean): void {
+    this.indicator.setDisplay(display, slim);
+  }
+
+  private clipWeight(key: AnimKey): number {
+    const action = this.actions[key];
+    return action?.isScheduled() ? action.getEffectiveWeight() : 0;
   }
 
   private updateGroundContacts(
@@ -938,6 +945,24 @@ export class PlayerRigView {
     onFootDust?: (x: number, z: number, vx: number, vz: number, scale: number, count?: number) => void,
   ): void {
     this.root.updateMatrixWorld(true);
+    // Apply after blending so transitions use the actual displayed pose. Leave
+    // dives and falls authored, including their crossfades back to standing.
+    const unplanted = this.clipWeight('dive') + this.clipWeight('knockdown');
+    const lock = this.currentAnim === 'run' && hspeed > 0.9 && dt > 0 && dt < 0.08;
+    const planting = PlayerRigView.plantedFootwork ? this.planting : null;
+    if (this.wasPlanted !== PlayerRigView.plantedFootwork) {
+      // Discard previous stance anchors and pending dust without restarting the clip.
+      this.wasPlanted = PlayerRigView.plantedFootwork;
+      this.prevLeftAir = this.prevRightAir = false;
+      if (!planting) this.planting?.apply(0, false, 0);
+    }
+    const locomotion = !this.isPreviewing && (this.currentAnim === 'idle' || this.currentAnim === 'run');
+    const weight = THREE.MathUtils.clamp(1 - unplanted - this.clipWeight('hit') - this.clipWeight('throw'), 0, 1);
+    const active = locomotion && !state.isCharging &&
+      !state.volleyStance && state.tackleRecoverTimer <= 0;
+    // Keep tracking velocity while off so a live comparison can switch mid-cut.
+    const drop = this.inertia?.apply(dt, state, active, PlayerRigView.inertiaEnabled ? weight : 0, !!planting) ?? 0;
+    planting?.apply(THREE.MathUtils.clamp(1 - unplanted, 0, 1), lock, this.clipWeight('run'), drop);
     this.contactGroup.visible = PlayerRigView.bootContactEnabled;
     const isBrawler = this.archetype === 'brawler';
     const isDivingOrDown = state.tackleTimer > 0 || state.stunTimer > 0;
@@ -975,7 +1000,7 @@ export class PlayerRigView {
       let cx = state.x + Math.cos(state.yaw) * sideSign * (isBrawler ? 0.28 : 0.18);
       let cz = state.z - Math.sin(state.yaw) * sideSign * (isBrawler ? 0.28 : 0.18);
       let bootYaw = state.yaw;
-      let lift = 0;
+      let lift = (sideSign < 0 ? planting?.left.lift : planting?.right.lift) ?? 0;
 
       if (foot) {
         foot.getWorldPosition(this.tmpFootW);
@@ -988,11 +1013,13 @@ export class PlayerRigView {
           if (dx * dx + dz * dz > 0.0004) {
             bootYaw = Math.atan2(dx, dz);
           }
-          lift = Math.max(0, Math.min(this.tmpFootW.y, this.tmpToeW.y) - this.restFootY);
         } else {
           cx = this.tmpFootW.x;
           cz = this.tmpFootW.z;
-          lift = Math.max(0, this.tmpFootW.y - this.restFootY);
+        }
+        if (!planting) {
+          const y = toe ? Math.min(this.tmpFootW.y, this.tmpToeW.y) : this.tmpFootW.y;
+          lift = Math.max(0, y - this.restFootY);
         }
       }
 
@@ -1061,8 +1088,7 @@ export class PlayerRigView {
     const dx = state.aimX / len;
     const dz = state.aimZ / len;
 
-    // Under 35% charge: mirror releaseThrow()'s exact quick-pass auto-aim lock onto open teammates!
-    if (state.chargeRatio < QUICK_PASS_CHARGE_THRESHOLD) {
+    if (state.throwKind === 'pass') {
       const passTarget = findQuickPassTarget(allPlayers, state, dx, dz);
       if (passTarget) {
         const pdx = passTarget.x - state.x;
@@ -1099,7 +1125,7 @@ export class PlayerRigView {
       return;
     }
 
-    // Charged shot (>= 35%): disengage pass lock and show true archetype shot arrow!
+    // Even a tapped shot uses the true aim line and archetype spread.
     this.passTargetRing.visible = false;
     const ox = state.x + dx * 0.72;
     const oz = state.z + dz * 0.72;

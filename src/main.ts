@@ -3,6 +3,7 @@ import { PMREMGenerator, PostProcessing, WebGPURenderer } from 'three/webgpu';
 import { emissive, mrt, output, pass } from 'three/tsl';
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { ActionButtons } from './controls.ts';
 import { RoomClient } from './net/roomClient.ts';
 import { ArenaScene } from './render/arenaScene.ts';
 import { CameraRig } from './render/cameraRig.ts';
@@ -30,9 +31,8 @@ async function bootstrap(): Promise<void> {
   renderer.toneMappingExposure = 1.0;
   await renderer.init();
 
-  // True MRT Selective Emissive-Only WebGPU Bloom:
-  // Only genuine light emitters (holograms, team rings, goal/wall LEDs, dome eyes, sparks & blazing ball) write to
-  // the `emissive` MRT target — painted pitch lines, floor highlights & walls get ZERO bloom!
+  // Bloom comes from arena lights, LEDs and energy glass. Gameplay markings
+  // and effects stay in the colour pass without adding to the emissive target.
   const postProcessing = new PostProcessing(renderer);
   const scenePass = pass(scene, cameraRig.camera);
   scenePass.setMRT(
@@ -59,6 +59,7 @@ async function bootstrap(): Promise<void> {
   const backendName = (renderer.backend as { isWebGPUBackend?: boolean })?.isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 
   let padDeadzone = 0.18;
+  let lastDetectedPadCount = 0;
   let local2pMode: LocalPlayersMode = 'solo';
   let indicatorStyle: IndicatorStyle = 'chevron';
   const localSim = new GameSim();
@@ -76,6 +77,7 @@ async function bootstrap(): Promise<void> {
   // Guest Client-Side Prediction & Reconciliation state (0ms local input feel!)
   let clientInputSeq = 0;
   let primaryPressSeq = 0;
+  let shootPressSeq = 0;
   let switchPressSeq = 0;
   let guestSimAccum = 0;
   let predictedPlayer: PlayerState | null = null;
@@ -163,6 +165,15 @@ async function bootstrap(): Promise<void> {
     onFloorStyleSelected: (style) => {
       arena.setFloorStyle(style);
     },
+    onInertia: (enabled) => {
+      PlayerRigView.inertiaEnabled = enabled;
+    },
+    onPlantedFootwork: (enabled) => {
+      PlayerRigView.plantedFootwork = enabled;
+    },
+    onRingDisplay: (display, slim) => {
+      for (const rig of playerViews) rig.setRingDisplay(display, slim);
+    },
     onGroundingToggle: (key, enabled) => {
       if (key === 'keyShadow') arena.setKeyShadowEnabled(enabled);
       else if (key === 'bootContact') {
@@ -189,6 +200,7 @@ async function bootstrap(): Promise<void> {
       fpsCap = fpsCap > 0 ? 0 : 120;
       nextFrameAt = 0;
     },
+    onWearChange: (key, val) => arena.wear.set(key, val),
     onLightingChange: (key, val) => {
       if (key === 'ambient') arena.setAmbientEnergy(val);
       else if (key === 'key') arena.setKeyEnergy(val);
@@ -196,13 +208,10 @@ async function bootstrap(): Promise<void> {
       else if (key === 'ballSpot') arena.setBallSpotEnergy(val);
       else if (key === 'ballCone') arena.setBallSpotConeDeg(val);
       else if (key === 'bevel') arena.setBevelStrength(val);
+      else if (key === 'shadowBoost') arena.setFloorShadowBoost(val);
+      else if (key === 'reflection') arena.setFloorReflection(val);
       else if (key === 'rough') arena.setFloorRoughness(val);
       else if (key === 'tintVar') arena.setDeckTintVariation(val);
-      else if (key === 'grime') arena.setDeckGrime(val);
-      else if (key === 'grimeScale') arena.setDeckGrimeScale(1 / val);
-      else if (key === 'grimeOpacity') arena.setDeckGrimeOpacity(val);
-      else if (key === 'decals') arena.setDeckDecals(val);
-      else if (key === 'decalOpacity') arena.setDeckDecalOpacity(val);
       else if (key === 'bloomStrength') bloomPass.strength.value = val;
       else if (key === 'bloomRadius') bloomPass.radius.value = val;
       else if (key === 'bloomThreshold') bloomPass.threshold.value = val;
@@ -247,8 +256,14 @@ async function bootstrap(): Promise<void> {
 
   hud.setBackendName(backendName);
 
+  let guestSession = false;
   roomClient.onStatusChange = (st) => {
+    if (isGuest() && !guestSession) {
+      primaryPressSeq = shootPressSeq = switchPressSeq = 0;
+    }
+    guestSession = isGuest();
     hud.setRoomStatus(st);
+    hud.setLocalPlayersMode(isGuest() ? 'solo' : local2pMode, lastDetectedPadCount);
     if (!st.connected || st.role !== 'guest') {
       resetGuestPrediction();
     }
@@ -278,9 +293,8 @@ async function bootstrap(): Promise<void> {
       const rec: PlayerState = { ...authP };
       let hasBall = snap.ball.carrierId === authP.id;
       for (const entry of pendingInputs) {
-        const wasCharging = rec.isCharging;
         predictLocalPlayerStep(rec, hasBall, FIXED_DT, entry.input);
-        if (hasBall && wasCharging && !rec.isCharging) {
+        if (hasBall && rec.throwAnimTimer > 0) {
           hasBall = false;
         }
       }
@@ -343,10 +357,9 @@ async function bootstrap(): Promise<void> {
 
   // Keyboard & Hybrid Mouse Aim input tracking (P1 + optional local P2!)
   const keys = new Set<string>();
-  let primaryJustPressed = false;
-  let switchJustPressed = false;
-  let p2PrimaryJustPressed = false;
-  let p2SwitchJustPressed = false;
+  const taps = new Set<string>();
+  const p1Buttons = new ActionButtons();
+  const p2Buttons = new ActionButtons();
   let useMouseAim = false;
   let mouseNdcX = 0;
   let mouseNdcY = 0;
@@ -357,28 +370,9 @@ async function bootstrap(): Promise<void> {
   const aimHit = new THREE.Vector3();
 
   window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement) return;
+    if (e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
     if (!keys.has(e.code)) {
-      if (e.code === 'Space') {
-        primaryJustPressed = true;
-        primaryPressSeq++;
-      }
-      if (
-        e.code === 'KeyE' ||
-        e.code === 'ShiftLeft' ||
-        (local2pMode === 'solo' && e.code === 'ShiftRight')
-      ) {
-        switchJustPressed = true;
-        switchPressSeq++;
-      }
-      if (local2pMode !== 'solo') {
-        if (e.code === 'Enter' || e.code === 'Numpad0' || e.code === 'ControlRight') {
-          p2PrimaryJustPressed = true;
-        }
-        if (e.code === 'ShiftRight' || e.code === 'Slash' || e.code === 'Backslash') {
-          p2SwitchJustPressed = true;
-        }
-      }
+      taps.add(e.code);
       if (e.code === 'KeyR') {
         if (isGuest()) {
           roomClient.sendMode(latestSnap.mode === 'match');
@@ -392,8 +386,8 @@ async function bootstrap(): Promise<void> {
     keys.add(e.code);
     if (
       e.code === 'Space' ||
-      (local2pMode !== 'solo' &&
-        (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight'))
+      (local2pMode !== 'solo' && e.code === 'Enter') ||
+      (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight')
     ) {
       e.preventDefault();
     }
@@ -401,13 +395,19 @@ async function bootstrap(): Promise<void> {
 
   window.addEventListener('keyup', (e) => {
     keys.delete(e.code);
-    if (e.code === 'Space') useMouseAim = false;
+    if (!keys.has('Space') && !keys.has('KeyF')) useMouseAim = false;
+  });
+
+  window.addEventListener('blur', () => {
+    keys.clear();
+    taps.clear();
+    useMouseAim = false;
   });
 
   window.addEventListener('pointermove', (e) => {
     mouseNdcX = (e.clientX / window.innerWidth) * 2 - 1;
     mouseNdcY = -(e.clientY / window.innerHeight) * 2 + 1;
-    if (keys.has('Space') && !cameraRig.isOrbiting()) {
+    if ((keys.has('Space') || keys.has('KeyF')) && !cameraRig.isOrbiting()) {
       if (Math.hypot(e.clientX - lastMousePx, e.clientY - lastMousePy) > 3.5) {
         useMouseAim = true;
       }
@@ -454,14 +454,12 @@ async function bootstrap(): Promise<void> {
   });
 
   // ---- Multi-Gamepad support (Xbox / PlayStation / standard Chrome pads) ----
-  // Left stick: move & aftertouch. A/Cross or RT: shoot / pass / tackle. X/Square, LB or RB: switch player.
+  // Left stick moves and steers aftertouch. ActionButtons handles both keyboard and controller.
   // 1P Solo: Pad 1 + Keyboard all drive P1.
   // 2P Local + 1 Pad: P1 = WASD+Space, P2 = Pad 1 (or Arrows+Enter).
   // 2P Local + 2 Pads: P1 = Pad 1 (or WASD), P2 = Pad 2 (or Arrows).
-  const prevPadButtonsByIdx = new Map<number, boolean[]>();
   let prevPadR3Pressed = false;
   const activatedNonStandardPads = new Set<number>();
-  let lastDetectedPadCount = 0;
   const readStick = (x: number, y: number): [number, number] => {
     const m = Math.hypot(x, y);
     if (m < padDeadzone) return [0, 0];
@@ -494,46 +492,10 @@ async function bootstrap(): Promise<void> {
         );
       }
       lastDetectedPadCount = active.length;
-      hud.setLocalPlayersMode(local2pMode, lastDetectedPadCount);
+      hud.setLocalPlayersMode(isGuest() ? 'solo' : local2pMode, lastDetectedPadCount);
     }
     return active;
   }
-  function pollPadState(gp: Gamepad | undefined): {
-    lx: number;
-    ly: number;
-    primaryHeld: boolean;
-    primaryPressed: boolean;
-    switchPressed: boolean;
-    volleyModHeld: boolean;
-  } | null {
-    if (!gp) return null;
-    let prev = prevPadButtonsByIdx.get(gp.index);
-    if (!prev) {
-      prev = [];
-      prevPadButtonsByIdx.set(gp.index, prev);
-    }
-    const pressed = (i: number) => !!gp.buttons[i]?.pressed;
-    const edge = (i: number) => {
-      const now = pressed(i);
-      const was = prev![i] ?? false;
-      prev![i] = now;
-      return now && !was;
-    };
-    const primaryPressed = edge(0) || edge(7);
-    const switchPressed = edge(2) || edge(4) || edge(5);
-    const ltBtn = gp.buttons[6];
-    const volleyModHeld = !!ltBtn?.pressed || (ltBtn?.value ?? 0) > 0.22;
-    const [lx, ly] = readStick(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
-    return {
-      lx,
-      ly,
-      primaryHeld: pressed(0) || pressed(7),
-      primaryPressed,
-      switchPressed,
-      volleyModHeld,
-    };
-  }
-
   function buildLocalInputs(): { p1: HumanInput; p2?: HumanInput } {
     const pads = getActiveGamepads();
     const is2P = local2pMode !== 'solo' && !isGuest();
@@ -542,20 +504,16 @@ async function bootstrap(): Promise<void> {
     // - 1P Solo: Pad 0 -> P1
     // - 2P Local with 1 Pad: P1 uses WASD keyboard, P2 gets Pad 0 (+ Arrows fallback)
     // - 2P Local with 2+ Pads: Pad 0 -> P1, Pad 1 -> P2
-    const p1Pad = !is2P || pads.length >= 2 ? pollPadState(pads[0]) : null;
-    const p2Pad = is2P ? pollPadState(pads.length >= 2 ? pads[1] : pads[0]) : null;
+    const p1Pad = !is2P || pads.length >= 2 ? pads[0] : undefined;
+    const p2Pad = is2P ? pads[pads.length >= 2 ? 1 : 0] : undefined;
+    const p1Actions = p1Buttons.read(keys, taps, p1Pad, is2P ? 'p1' : 'solo');
+    const p2Actions = is2P ? p2Buttons.read(keys, taps, p2Pad, 'p2') : null;
+    taps.clear();
+    if (p1Actions.primaryJustPressed) primaryPressSeq++;
+    if (p1Actions.shootJustPressed) shootPressSeq++;
+    if (p1Actions.switchJustPressed) switchPressSeq++;
 
-    if (p1Pad?.primaryPressed) {
-      primaryJustPressed = true;
-      primaryPressSeq++;
-    }
-    if (p1Pad?.switchPressed) {
-      switchJustPressed = true;
-      switchPressSeq++;
-    }
-    if (p2Pad?.primaryPressed) p2PrimaryJustPressed = true;
-    if (p2Pad?.switchPressed) p2SwitchJustPressed = true;
-
+    const [lx1, ly1] = readStick(p1Pad?.axes[0] ?? 0, p1Pad?.axes[1] ?? 0);
     const fwd = cameraRig.getForwardXZ();
     const right = cameraRig.getRightXZ();
 
@@ -566,8 +524,8 @@ async function bootstrap(): Promise<void> {
     const p1Kz =
       (keys.has('KeyS') || (!is2P && keys.has('ArrowDown')) ? 1 : 0) -
       (keys.has('KeyW') || (!is2P && keys.has('ArrowUp')) ? 1 : 0);
-    const p1Ix = Math.max(-1, Math.min(1, p1Kx + (p1Pad?.lx ?? 0)));
-    const p1Iz = Math.max(-1, Math.min(1, p1Kz + (p1Pad?.ly ?? 0)));
+    const p1Ix = Math.max(-1, Math.min(1, p1Kx + lx1));
+    const p1Iz = Math.max(-1, Math.min(1, p1Kz + ly1));
     const p1MoveX = right.x * p1Ix + fwd.x * -p1Iz;
     const p1MoveZ = right.z * p1Ix + fwd.z * -p1Iz;
 
@@ -586,29 +544,24 @@ async function bootstrap(): Promise<void> {
     const p1: HumanInput = {
       seq: ++clientInputSeq,
       primaryPressSeq,
+      shootPressSeq,
       switchPressSeq,
       moveX: p1MoveX,
       moveZ: p1MoveZ,
       steerX: p1Ix,
       steerZ: p1Iz,
-      primaryHeld: keys.has('Space') || !!p1Pad?.primaryHeld,
-      primaryJustPressed,
-      switchJustPressed,
-      volleyModHeld: keys.has('KeyQ') || !!p1Pad?.volleyModHeld,
+      ...p1Actions,
       useMouseAim: aimFromTarget,
       aimWorldX,
       aimWorldZ,
     };
-    primaryJustPressed = false;
-    switchJustPressed = false;
+    if (!p2Actions) return { p1 };
 
-    if (!is2P) return { p1 };
-
-    // Player 2 input (Arrows + Enter/Numpad0/RCtrl + RShift/Slash, OR assigned Gamepad!)
+    const [lx2, ly2] = readStick(p2Pad?.axes[0] ?? 0, p2Pad?.axes[1] ?? 0);
     const p2Kx = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
     const p2Kz = (keys.has('ArrowDown') ? 1 : 0) - (keys.has('ArrowUp') ? 1 : 0);
-    const p2Ix = Math.max(-1, Math.min(1, p2Kx + (p2Pad?.lx ?? 0)));
-    const p2Iz = Math.max(-1, Math.min(1, p2Kz + (p2Pad?.ly ?? 0)));
+    const p2Ix = Math.max(-1, Math.min(1, p2Kx + lx2));
+    const p2Iz = Math.max(-1, Math.min(1, p2Kz + ly2));
     const p2MoveX = right.x * p2Ix + fwd.x * -p2Iz;
     const p2MoveZ = right.z * p2Ix + fwd.z * -p2Iz;
 
@@ -617,18 +570,11 @@ async function bootstrap(): Promise<void> {
       moveZ: p2MoveZ,
       steerX: p2Ix,
       steerZ: p2Iz,
-      primaryHeld:
-        keys.has('Enter') || keys.has('Numpad0') || keys.has('ControlRight') || !!p2Pad?.primaryHeld,
-      primaryJustPressed: p2PrimaryJustPressed,
-      switchJustPressed: p2SwitchJustPressed,
-      volleyModHeld: keys.has('Period') || keys.has('NumpadDecimal') || !!p2Pad?.volleyModHeld,
+      ...p2Actions,
       useMouseAim: false,
       aimWorldX: 0,
       aimWorldZ: 0,
     };
-    p2PrimaryJustPressed = false;
-    p2SwitchJustPressed = false;
-
     return { p1, p2 };
   }
 

@@ -22,8 +22,10 @@ interface RemoteInputBuffer {
   latest: HumanInput;
   lastSeq: number;
   lastPrimaryPressSeq: number;
+  lastShootPressSeq: number;
   lastSwitchPressSeq: number;
   pendingPrimaryPress: boolean;
+  pendingShootPress: boolean;
   pendingSwitchPress: boolean;
 }
 
@@ -72,7 +74,7 @@ function hostPeerIdForRoom(roomCode: string): string {
  * - Reliable channel ('ctrl'): join/leave, mode/team switches, guaranteed SimEvents (goals/tackles/banners).
  * - Unreliable/unordered channel ('rt', UDP-style): 60Hz inputs, 60Hz snapshots, and RTT pings with zero
  *   head-of-line blocking! Monotonic sequence filtering drops stale packets while edge-press counters ensure
- *   taps (dive/switch) are never lost even across packet drops.
+ *   taps (pass/dive, shoot, switch) are never lost even across packet drops.
  */
 export class RoomClient {
   private peer: Peer | null = null;
@@ -251,8 +253,10 @@ export class RoomClient {
             latest: makeEmptyInput(),
             lastSeq: 0,
             lastPrimaryPressSeq: 0,
+            lastShootPressSeq: 0,
             lastSwitchPressSeq: 0,
             pendingPrimaryPress: false,
+            pendingShootPress: false,
             pendingSwitchPress: false,
           });
           const pref = msg.team === 0 || msg.team === 1 ? (msg.team as 0 | 1) : undefined;
@@ -278,7 +282,7 @@ export class RoomClient {
         if (buf) {
           const seq = Number(inp.seq) || 0;
           // Drop stale out-of-order UDP packets
-          if (seq > 0 && seq < buf.lastSeq) return;
+          if (seq > 0 && seq <= buf.lastSeq) return;
           if (seq > buf.lastSeq) buf.lastSeq = seq;
 
           const pSeq = Number(inp.primaryPressSeq) || 0;
@@ -288,6 +292,11 @@ export class RoomClient {
             buf.pendingPrimaryPress = true;
           } else if (inp.primaryJustPressed) {
             buf.pendingPrimaryPress = true;
+          }
+          const shotSeq = Number(inp.shootPressSeq) || 0;
+          if (shotSeq > buf.lastShootPressSeq || inp.shootJustPressed) {
+            buf.lastShootPressSeq = Math.max(shotSeq, buf.lastShootPressSeq);
+            buf.pendingShootPress = true;
           }
           if (sSeq > buf.lastSwitchPressSeq) {
             buf.lastSwitchPressSeq = sSeq;
@@ -299,12 +308,15 @@ export class RoomClient {
           buf.latest = {
             seq: buf.lastSeq,
             primaryPressSeq: buf.lastPrimaryPressSeq,
+            shootPressSeq: buf.lastShootPressSeq,
             switchPressSeq: buf.lastSwitchPressSeq,
             moveX: Number(inp.moveX) || 0,
             moveZ: Number(inp.moveZ) || 0,
             steerX: Number(inp.steerX) || 0,
             steerZ: Number(inp.steerZ) || 0,
             primaryHeld: Boolean(inp.primaryHeld),
+            shootHeld: Boolean(inp.shootHeld),
+            sprintHeld: Boolean(inp.sprintHeld),
             primaryJustPressed: false,
             switchJustPressed: false,
             volleyModHeld: Boolean(inp.volleyModHeld),
@@ -580,9 +592,11 @@ export class RoomClient {
       out.set(id, {
         ...buf.latest,
         primaryJustPressed: buf.pendingPrimaryPress,
+        shootJustPressed: buf.pendingShootPress,
         switchJustPressed: buf.pendingSwitchPress,
       });
       buf.pendingPrimaryPress = false;
+      buf.pendingShootPress = false;
       buf.pendingSwitchPress = false;
     }
     return out;

@@ -296,6 +296,31 @@ input.hud-input {
   font-variant-numeric: tabular-nums;
 }
 
+.motion-switch {
+  align-items: center;
+  gap: 7px;
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+.motion-switch span:last-child {
+  margin-left: auto;
+}
+
+.motion-switch::after {
+  content: '';
+  width: 30px;
+  height: 16px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 8px center, white 5px, transparent 6px) #485976;
+}
+
+.motion-switch[aria-checked='true']::after {
+  background: radial-gradient(circle at 22px center, white 5px, transparent 6px) #2374e1;
+}
+
 .slider-row input[type='range'] {
   width: 100%;
   accent-color: #3da5ff;
@@ -316,27 +341,44 @@ input.hud-input {
   opacity: 0;
 }
 
-.active-badge {
-  position: fixed;
-  bottom: 48px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 5px 16px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-
-.controls-bar {
+.control-guide {
   position: fixed;
   bottom: 10px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 6px 16px;
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: calc(100vw - 32px);
+}
+
+.active-badge {
+  padding: 5px 16px;
   font-size: 12px;
-  color: #c8d8ee;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+.controls-bar {
+  display: grid;
+  grid-template-columns: repeat(7, auto);
+  gap: 3px clamp(8px, 1.4vw, 24px);
+  padding: 7px 15px;
+  font-size: 12px;
+  text-align: center;
+  color: #e6f2ff;
   white-space: nowrap;
+}
+
+.controls-bar > :nth-child(-n+7) {
+  color: #9bb4d4;
+  font-size: 11px;
+}
+
+.controls-bar b {
+  color: #59e0ff;
+  text-align: left;
 }
 
 .toggle-ui-btn {
@@ -423,5 +465,4 @@ input.hud-input {
 
 .swatch-btn.active {
   border-color: #ffffff;
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.75);
 }

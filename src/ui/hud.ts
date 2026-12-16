@@ -1,5 +1,8 @@
+import type { RingDisplay } from '../render/playerIndicator.ts';
+import { bindWearControls } from './wearControls.ts';
+import type { WearKey } from '../render/courtWear.ts';
 import type { RoomStatus } from '../net/roomClient.ts';
-import { STEEL_DEFAULTS } from '../render/arenaDefaults.ts';
+import { GROUNDING_DEFAULTS, STEEL_DEFAULTS } from '../render/arenaDefaults.ts';
 import type { ArenaTheme, GoalStyle } from '../render/arenaScene.ts';
 import type { AnimKey } from '../render/characterRig.ts';
 import { FLOOR_STYLES, type FloorStyle } from '../render/deckFloor.ts';
@@ -15,15 +18,19 @@ export interface HudCallbacks {
   onLocalPlayersChange: (mode: LocalPlayersMode) => void;
   onArenaThemeSelected: (theme: ArenaTheme) => void;
   onFloorStyleSelected: (style: FloorStyle) => void;
+  onInertia: (enabled: boolean) => void;
+  onPlantedFootwork: (enabled: boolean) => void;
+  onRingDisplay: (display: RingDisplay, slim: boolean) => void;
   onGroundingToggle: (key: GroundingOptionKey, enabled: boolean) => void;
   onGoalStyleSelected: (style: GoalStyle) => void;
   onDropBall: () => void;
   onPreviewAnim: (anim: AnimKey) => void;
   onFpsCapToggle: () => void;
+  onWearChange: (key: WearKey, value: number) => void;
   onLightingChange: (
     key:
-      | 'ambient' | 'key' | 'flood' | 'ballSpot' | 'ballCone' | 'bevel' | 'rough'
-      | 'tintVar' | 'grime' | 'grimeOpacity' | 'grimeScale' | 'decals' | 'decalOpacity'
+      | 'ambient' | 'key' | 'flood' | 'ballSpot' | 'ballCone' | 'bevel' | 'rough' | 'reflection' | 'shadowBoost'
+      | 'tintVar'
       | 'bloomStrength' | 'bloomRadius' | 'bloomThreshold' | 'rimStrength' | 'rimPower',
     val: number,
   ) => void;
@@ -78,6 +85,10 @@ export class GameHUD {
 
     window.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement) return;
+      if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.code === 'KeyG') this.root.querySelector<HTMLButtonElement>('#footwork-switch')!.click();
+        if (e.code === 'KeyI') this.root.querySelector<HTMLButtonElement>('#inertia-switch')!.click();
+      }
       if (e.code === 'KeyH' || e.code === 'Tab') {
         e.preventDefault();
         this.toggleUI();
@@ -120,6 +131,16 @@ export class GameHUD {
           <button class="hud-btn" data-local-p="versus">2P Versus</button>
           <button class="hud-btn" data-local-p="coop">2P Co-op</button>
         </div>
+        <button type="button" id="footwork-switch" class="slider-head motion-switch" role="switch"
+                aria-checked="true" aria-label="Planted footwork" aria-keyshortcuts="G"
+                title="G toggles stride timing and foot planting for both teams">
+          <span>Footwork [G]</span><span id="footwork-mode">Planted</span>
+        </button>
+        <button type="button" id="inertia-switch" class="slider-head motion-switch" role="switch"
+                aria-checked="true" aria-label="Movement inertia" aria-keyshortcuts="I"
+                title="I toggles body lean and weight shifts. Planted footwork also enables knee compression.">
+          <span>Inertia [I]</span><span>On</span>
+        </button>
 
         <details class="hud-acc" open>
           <summary>ARENA &amp; FLOOR</summary>
@@ -203,7 +224,7 @@ export class GameHUD {
               <div class="slider-head"><span>Volley Power Boost</span><span id="val-volley-boost">1.22x</span></div>
               <input type="range" id="sl-volley-boost" min="1.0" max="1.6" step="0.02" value="1.22" />
             </div>
-            <button class="hud-btn" id="btn-volley-smart" title="LT/Q-only keeps A/Space/RT strictly for Dive/Slide Scoop; toggle on for Smart auto-volley on incoming balls">Volley: LT/Q Override Only</button>
+            <button class="hud-btn" id="btn-volley-smart" title="Hold LT/Q with Pass for a one-touch pass or Shoot for a volley. Smart mode also detects incoming balls.">Volley: LT/Q Override Only</button>
           </div>
         </details>
 
@@ -228,6 +249,20 @@ export class GameHUD {
         <details class="hud-acc" open style="border-top:none;padding-top:0;">
           <summary>GROUNDING &amp; AO (1-5)</summary>
           <div class="hud-acc-body">
+            <div class="btn-row">
+              <button class="hud-btn" id="ground-original" title="Restore the original rings, shadow boost and rim strength">Original</button>
+              <button class="hud-btn" id="ground-default" title="Restore deeper shadows, slim rings for all players and a softer rim">Default</button>
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Cast shadow boost</span><span id="val-shadow-boost"></span></div>
+              <input type="range" aria-label="Cast shadow boost" id="sl-shadow-boost" min="0" max="0.6" step="0.01" value="${GROUNDING_DEFAULTS.shadowBoost}" />
+            </div>
+            <div class="slider-head">Player rings</div>
+            <div class="btn-grid">
+              <button class="hud-btn active" data-rings="all" aria-pressed="true">All</button>
+              <button class="hud-btn" data-rings="active" aria-pressed="false" title="Only show rings for local players">Active</button>
+              <button class="hud-btn" data-rings="off" aria-pressed="false">Off</button>
+            </div>
             <div class="btn-row" id="grounding-toggles" style="flex-wrap:wrap;gap:4px;">
               <button class="hud-btn active" data-ground-opt="keyShadow" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="1. Single 2048px directional pitch shadow on keyLight">1. Key Shadow</button>
               <button class="hud-btn active" data-ground-opt="bootContact" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="2. Bone-tracked per-boot contact ovals, torso pool & ball shadow">2. Boot Contact</button>
@@ -256,8 +291,8 @@ export class GameHUD {
               <input type="range" id="sl-bloom-thr" min="0.00" max="1.50" step="0.05" value="0.15" />
             </div>
             <div class="slider-row">
-              <div class="slider-head"><span>Char Rim Strength</span><span id="val-rim-str">0.75</span></div>
-              <input type="range" id="sl-rim-str" min="0" max="2.5" step="0.05" value="0.75" />
+              <div class="slider-head"><span>Char Rim Strength</span><span id="val-rim-str"></span></div>
+              <input type="range" id="sl-rim-str" min="0" max="2.5" step="0.05" value="${GROUNDING_DEFAULTS.rimStrength}" />
             </div>
             <div class="slider-row">
               <div class="slider-head"><span>Char Rim Tightness</span><span id="val-rim-pow">2.8</span></div>
@@ -325,6 +360,10 @@ export class GameHUD {
               <input type="range" id="sl-rough" min="0.20" max="2.20" step="0.05" value="${STEEL_DEFAULTS.roughScale}" />
             </div>
             <div class="slider-row">
+              <div class="slider-head"><span>Reflection strength</span><span id="val-reflection"></span></div>
+              <input type="range" aria-label="Reflection strength" id="sl-reflection" min="0" max="1" step="0.01" value="${STEEL_DEFAULTS.reflection}" />
+            </div>
+            <div class="slider-row">
               <div class="slider-head"><span>Surface Grain</span><span id="val-bevel"></span></div>
               <input type="range" id="sl-bevel" min="0" max="3.0" step="0.05" value="${STEEL_DEFAULTS.bevel}" />
             </div>
@@ -332,38 +371,19 @@ export class GameHUD {
               <div class="slider-head"><span>Tone Variation</span><span id="val-tint-var">0.60</span></div>
               <input type="range" id="sl-tint-var" min="0" max="1" step="0.05" value="0.60" />
             </div>
-            <div class="slider-row">
-              <div class="slider-head"><span>Surface Wear</span><span id="val-grime">0.40</span></div>
-              <input type="range" id="sl-grime" min="0" max="1" step="0.05" value="0.40" />
-            </div>
-            <div class="slider-row">
-              <div class="slider-head"><span>Wear Opacity</span><span id="val-grime-opacity">0.80</span></div>
-              <input type="range" id="sl-grime-opacity" min="0" max="1.6" step="0.05" value="0.80" />
-            </div>
-            <div class="slider-row">
-              <div class="slider-head"><span>Wear Patch Size</span><span id="val-grime-scale">9.5m</span></div>
-              <input type="range" id="sl-grime-scale" min="2" max="30" step="0.5" value="9.5" />
-            </div>
-            <div class="slider-row">
-              <div class="slider-head"><span>Scuff Decals</span><span id="val-decals">12</span></div>
-              <input type="range" id="sl-decals" min="0" max="80" step="1" value="12" />
-            </div>
-            <div class="slider-row">
-              <div class="slider-head"><span>Scuff Opacity</span><span id="val-decal-opacity">0.30</span></div>
-              <input type="range" id="sl-decal-opacity" min="0" max="1" step="0.05" value="0.30" />
-            </div>
           </div>
+        </details>
+        <details class="hud-acc">
+          <summary>COURT WEAR</summary>
+          <div class="hud-acc-body" id="wear-controls"></div>
         </details>
       </div>
 
       <div class="banner" id="banner"></div>
 
-      <div class="hud-panel active-badge hud-hideable" id="active-badge">
-        FORWARD • HEAVY BRAWLER | Crushing Tackle • Slow Wide Shot
-      </div>
-
-      <div class="hud-panel controls-bar hud-hideable" id="controls-bar">
-        WASD / Pad: Move &amp; Aftertouch &nbsp;|&nbsp; SPACE / A / RT: Shoot / Pass / Dive &nbsp;|&nbsp; E / Shift / X / LB: Switch &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset
+      <div class="control-guide hud-hideable">
+        <div class="hud-panel active-badge" id="active-badge"></div>
+        <div class="hud-panel controls-bar" id="controls-bar"></div>
       </div>
 
       <button class="hud-btn toggle-ui-btn" id="btn-toggle-ui">Hide UI [H]</button>
@@ -379,6 +399,7 @@ export class GameHUD {
     this.activeBadgeEl = this.root.querySelector('#active-badge')!;
     this.controlsBarEl = this.root.querySelector('#controls-bar')!;
     this.local2pRow = this.root.querySelector('#local-2p-row')!;
+    this.setLocalPlayersMode('solo');
     this.btnFreeRoam = this.root.querySelector('#btn-free-roam')!;
     this.btnStartMatch = this.root.querySelector('#btn-start-match')!;
     this.freeRoamTools = this.root.querySelector('#free-roam-tools')!;
@@ -405,7 +426,6 @@ export class GameHUD {
     this.local2pRow.querySelectorAll<HTMLButtonElement>('button[data-local-p]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mode = btn.dataset.localP as LocalPlayersMode;
-        this.setLocalPlayersMode(mode);
         cb.onLocalPlayersChange(mode);
       });
     });
@@ -511,13 +531,10 @@ export class GameHUD {
       cb.onBallSpotColor('team');
     });
     bindSlider('#sl-bevel', '#val-bevel', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('bevel', v));
+    bindSlider('#sl-reflection', '#val-reflection', (v) => Math.round(v * 100) + '%', (v) => cb.onLightingChange('reflection', v));
     bindSlider('#sl-rough', '#val-rough', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('rough', v));
     bindSlider('#sl-tint-var', '#val-tint-var', (v) => v.toFixed(2), (v) => cb.onLightingChange('tintVar', v));
-    bindSlider('#sl-grime', '#val-grime', (v) => v.toFixed(2), (v) => cb.onLightingChange('grime', v));
-    bindSlider('#sl-grime-opacity', '#val-grime-opacity', (v) => v.toFixed(2), (v) => cb.onLightingChange('grimeOpacity', v));
-    bindSlider('#sl-grime-scale', '#val-grime-scale', (v) => `${v.toFixed(1)}m`, (v) => cb.onLightingChange('grimeScale', v));
-    bindSlider('#sl-decals', '#val-decals', (v) => `${Math.round(v)}`, (v) => cb.onLightingChange('decals', v));
-    bindSlider('#sl-decal-opacity', '#val-decal-opacity', (v) => v.toFixed(2), (v) => cb.onLightingChange('decalOpacity', v));
+    bindWearControls(this.root.querySelector<HTMLElement>('#wear-controls')!, cb.onWearChange);
 
     // HDR Bloom & Character Rim Light controls
     let bloomOn = true;
@@ -595,7 +612,49 @@ export class GameHUD {
 
     this.toggleBtn.addEventListener('click', () => this.toggleUI());
 
-    // Live A/B toggles for the 5 zero-cost Grounding & AO features
+    bindSlider('#sl-shadow-boost', '#val-shadow-boost', (v) => Math.round(v * 100) + '%',
+      (v) => cb.onLightingChange('shadowBoost', v));
+    const bindMotion = (selector: string, on: string, off: string, change: (enabled: boolean) => void) => {
+      const button = this.root.querySelector<HTMLButtonElement>(selector)!;
+      const label = button.lastElementChild!;
+      button.addEventListener('click', () => {
+        const enabled = button.getAttribute('aria-checked') !== 'true';
+        button.setAttribute('aria-checked', String(enabled));
+        label.textContent = enabled ? on : off;
+        change(enabled);
+      });
+    };
+    bindMotion('#footwork-switch', 'Planted', 'Original', cb.onPlantedFootwork);
+    bindMotion('#inertia-switch', 'On', 'Off', cb.onInertia);
+
+    const rings = this.root.querySelectorAll<HTMLButtonElement>('[data-rings]');
+    let slimRings = true;
+    const chooseRings = (display: RingDisplay) => {
+      for (const button of rings) {
+        const selected = button.dataset.rings === display;
+        button.setAttribute('aria-pressed', String(selected));
+        button.classList.toggle('active', selected);
+      }
+      cb.onRingDisplay(display, slimRings);
+    };
+    for (const button of rings) {
+      button.addEventListener('click', () => chooseRings(button.dataset.rings as RingDisplay));
+    }
+    const applyLook = (useDefaults: boolean) => {
+      const setSlider = (selector: string, value: number) => {
+        const input = this.root.querySelector<HTMLInputElement>(selector)!;
+        input.valueAsNumber = value;
+        input.dispatchEvent(new Event('input'));
+      };
+      setSlider('#sl-shadow-boost', useDefaults ? GROUNDING_DEFAULTS.shadowBoost : 0);
+      setSlider('#sl-rim-str', useDefaults ? GROUNDING_DEFAULTS.rimStrength : 0.75);
+      slimRings = useDefaults;
+      chooseRings('all');
+    };
+    this.root.querySelector('#ground-original')!.addEventListener('click', () => applyLook(false));
+    this.root.querySelector('#ground-default')!.addEventListener('click', () => applyLook(true));
+
+    // Independent switches for isolating each grounding effect.
     const groundBtns = Array.from(
       this.root.querySelectorAll<HTMLButtonElement>('#grounding-toggles button[data-ground-opt]'),
     );
@@ -650,25 +709,21 @@ export class GameHUD {
     this.local2pRow.querySelectorAll<HTMLButtonElement>('button[data-local-p]').forEach((b) => {
       b.classList.toggle('active', b.dataset.localP === mode);
     });
-    if (mode === 'solo') {
-      this.controlsBarEl.innerHTML =
-        'WASD / Pad: Move &amp; Aftertouch &nbsp;|&nbsp; SPACE / A / RT: Shoot / Pass / Dive &nbsp;|&nbsp; Q / LT: Volley Stance &nbsp;|&nbsp; E / Shift / LB: Switch &nbsp;|&nbsp; H: UI';
-    } else if (padCount >= 2) {
-      this.controlsBarEl.innerHTML =
-        '<b>P1 (Blue):</b> Pad 1 (LT Volley) &nbsp;|&nbsp; <b>P2 (' +
-        (mode === 'versus' ? 'Red' : 'Gold') +
-        '):</b> Pad 2 (LT Volley) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
-    } else if (padCount === 1) {
-      this.controlsBarEl.innerHTML =
-        '<b>P1 (Blue):</b> WASD + Space + Q Volley + E &nbsp;|&nbsp; <b>P2 (' +
-        (mode === 'versus' ? 'Red' : 'Gold') +
-        '):</b> Controller (LT Volley) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset';
-    } else {
-      this.controlsBarEl.innerHTML =
-        '<b>P1 (Blue):</b> WASD + Space + Q Volley + E &nbsp;|&nbsp; <b>P2 (' +
-        (mode === 'versus' ? 'Red' : 'Gold') +
-        '):</b> Arrows + Enter + . Volley + RShift &nbsp;|&nbsp; H: UI';
-    }
+    const solo = mode === 'solo';
+    const keyboard = ['WASD', 'Space', 'F', solo ? 'Shift' : 'L Shift', 'Q', 'E'];
+    const pad = ['Stick', 'A', 'B', 'RB', 'LT', 'LB / X'];
+    const p2 = ['Arrows', 'Enter', ',', 'R Shift', '.', '/'];
+    const first = !solo && padCount >= 2 ? pad : keyboard;
+    const second = padCount > 0 ? pad : p2;
+    const labels = ['Move', 'Pass / Dive', 'Shoot', 'Sprint', 'Volley', 'Switch'];
+    const row = (label: string, buttons: string[]) =>
+      '<b>' + label + '</b>' + buttons.map((key) => '<span>' + key + '</span>').join('');
+    this.controlsBarEl.innerHTML =
+      row('', labels) + row(solo ? 'Keys' : 'P1', first) +
+      (solo ? (padCount ? row('Pad', pad) : '') : row('P2', second));
+    this.controlsBarEl.title =
+      'Hold to aim, release to pass or shoot. Hold Volley with Pass or Shoot for a one-touch play. ' +
+      'The player ring shows stamina. Amber means low and pulsing red means winded. H hides the UI. R resets.';
   }
 
   setRoomStatus(st: RoomStatus): void {

@@ -9,6 +9,7 @@ export interface HumanInput {
   seq?: number;
   /** Monotonic edge counters so tap presses survive unreliable UDP packet loss */
   primaryPressSeq?: number;
+  shootPressSeq?: number;
   switchPressSeq?: number;
   /** World-space movement vector (already rotated by player's camera yaw) */
   moveX: number;
@@ -18,7 +19,12 @@ export interface HumanInput {
   steerZ: number;
   primaryHeld: boolean;
   primaryJustPressed: boolean;
+  /** Independent of primary (pass/dive), including taps shorter than one tick. */
+  shootHeld?: boolean;
+  shootJustPressed?: boolean;
   switchJustPressed: boolean;
+  /** RB (R1) or Shift: burst sprint (drains stamina; redlining triggers winded fatigue penalty) */
+  sprintHeld?: boolean;
   /** Left Trigger (LT/L2) or Q / Period: forces Volley / One-Touch stance instead of Dive Tackle */
   volleyModHeld?: boolean;
   /** Optional world-space cursor aim target on pitch when mouse aiming */
@@ -45,6 +51,8 @@ export interface PlayerState {
 
   controlledBy: string | null; // human clientId or null (AI)
   isCharging: boolean;
+  /** Latched until release or buffered volley contact, independent of charge power. */
+  throwKind: 'pass' | 'shot' | null;
   chargeRatio: number;
   aimX: number;
   aimZ: number;
@@ -67,6 +75,12 @@ export interface PlayerState {
   stunHeavy: boolean;
   pickupGraceTimer: number;
   hitFlash: number;
+
+  // Burst Sprint & Fatigue Debt (Pro Soccer Online style)
+  stamina: number; // 0..1
+  isSprinting: boolean;
+  exhaustTimer: number; // >0 when winded/fatigued after burning out stamina
+  sprintRegenDelayTimer: number;
 
   // AI internal timers
   aiThinkTimer: number;

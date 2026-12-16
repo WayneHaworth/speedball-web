@@ -29,6 +29,26 @@ function makeGlow(): THREE.Material {
   return glow;
 }
 
+// Recolour the baked lamps once, before cloning the sections. The lower row
+// and tunnel sit below the gallery. Leave the cool roof floodlights untouched.
+const LOWER_LAMP = new THREE.Color(0xbde4ff);
+const GALLERY_LAMP = new THREE.Color(0xffefdc);
+function tintLamps(geometry: THREE.BufferGeometry, falloff: boolean): void {
+  const colors = geometry.getAttribute('color');
+  const positions = geometry.getAttribute('position');
+  for (let i = 0; i < colors.count; i++) {
+    const power = colors.getX(i);
+    if (power <= colors.getZ(i)) continue; // Only the amber lamps have red above blue.
+    const lower = positions.getY(i) < 5.6;
+    const tint = lower ? LOWER_LAMP : GALLERY_LAMP;
+    // Closely spaced stair lights need less spill than the isolated gallery fixtures.
+    const gain = lower ? (falloff ? 0.32 : 0.50) : (falloff ? 0.60 : 0.72);
+    const level = power * gain;
+    colors.setXYZ(i, tint.r * level, tint.g * level, tint.b * level);
+  }
+  colors.needsUpdate = true;
+}
+
 function prepareKit(kit: THREE.Object3D): void {
   const glow = makeGlow();
   const lens = new MeshBasicNodeMaterial({ vertexColors: true, fog: false });
@@ -38,6 +58,8 @@ function prepareKit(kit: THREE.Object3D): void {
   kit.traverse(obj => {
     if (!(obj instanceof THREE.Mesh)) return;
     const mat = obj.material as THREE.MeshStandardMaterial;
+    if (mat.name !== lens.name && mat.name !== glow.name) return;
+    tintLamps(obj.geometry, mat.name === glow.name);
     if (mat.name === lens.name) obj.material = lens;
     if (mat.name === glow.name) {
       obj.material = glow;

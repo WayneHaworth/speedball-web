@@ -60,9 +60,74 @@ export const TUNING = {
   curveStrength: 0.7,
   /** Speed multiplier on timed volleys (Perfect / Air volleys get an extra +8% kick on top!) */
   volleySpeedBoost: 1.22,
-  /** When true, pressing Shoot near an incoming loose ball auto-buffers a volley even without holding LT */
+  /** Allow Pass and Shoot to buffer one-touch plays on incoming balls without LT. */
   volleySmartAuto: false,
+  /** Top-speed multiplier during RB/Shift burst sprint */
+  sprintSpeedMult: 1.38,
+  /** Stamina drained per second while sprinting (1.0 = full tank) */
+  sprintDrainRate: 0.55,
+  /** Delay (s) after stopping sprint before stamina starts refilling */
+  sprintRegenDelay: 0.75,
+  /** Stamina regenerated per second once recovering */
+  sprintRegenRate: 0.28,
+  /** Slower top-speed multiplier while winded/fatigued (payback for burning out!) */
+  exhaustSpeedMult: 0.72,
+  /** Duration (s) of full winded fatigue lock when stamina hits 0 */
+  exhaustDuration: 2.2,
 };
+
+/**
+ * Shared Pro Soccer Online style Burst Sprint + Fatigue Debt update (runs identically in
+ * authoritative sim and 0ms Guest client-side prediction!). Returns current speed multiplier.
+ */
+export function updateStaminaAndSprint(
+  p: PlayerState,
+  dt: number,
+  wantsSprint: boolean,
+  isMoving: boolean,
+  canSprintNow: boolean,
+): number {
+  if (p.exhaustTimer > 0) {
+    p.exhaustTimer = Math.max(0, p.exhaustTimer - dt);
+  }
+  if (p.sprintRegenDelayTimer > 0) {
+    p.sprintRegenDelayTimer = Math.max(0, p.sprintRegenDelayTimer - dt);
+  }
+
+  const activelySprinting =
+    wantsSprint && isMoving && canSprintNow && p.exhaustTimer <= 0 && p.stamina > 0;
+  if (activelySprinting) {
+    p.isSprinting = true;
+    p.stamina = Math.max(0, p.stamina - TUNING.sprintDrainRate * dt);
+    p.sprintRegenDelayTimer = TUNING.sprintRegenDelay;
+    if (p.stamina <= 0) {
+      // Burned the tank dry -> pay for the burst with winded/fatigued slow-down!
+      p.stamina = 0;
+      p.isSprinting = false;
+      p.exhaustTimer = TUNING.exhaustDuration;
+    }
+  } else {
+    p.isSprinting = false;
+    if (p.exhaustTimer > 0) {
+      // Catch breath slowly during fatigue lock so stamina isn't still 0 when penalty lifts
+      p.stamina = Math.min(0.32, p.stamina + TUNING.sprintRegenRate * 0.42 * dt);
+    } else if (p.sprintRegenDelayTimer <= 0) {
+      p.stamina = Math.min(1, p.stamina + TUNING.sprintRegenRate * dt);
+    }
+  }
+
+  if (p.isSprinting) {
+    return TUNING.sprintSpeedMult;
+  }
+  if (p.exhaustTimer > 0) {
+    return TUNING.exhaustSpeedMult;
+  }
+  // Smooth low-stamina drag below 30% stamina so deep sprints always feel heavier afterward
+  if (p.stamina < 0.30) {
+    return lerp(TUNING.exhaustSpeedMult, 1.0, p.stamina / 0.30);
+  }
+  return 1.0;
+}
 
 /**
  * Shared aim update while a human is charging a throw (used by both the authoritative sim and
@@ -105,7 +170,7 @@ function randRange(lo: number, hi: number): number {
   return lo + Math.random() * (hi - lo);
 }
 
-export const QUICK_PASS_CHARGE_THRESHOLD = 0.35;
+const AI_QUICK_PASS_THRESHOLD = 0.35;
 
 /**
  * Shared quick-pass target selector used by both simulation (`releaseThrow`)
@@ -211,6 +276,98 @@ export function raycastPitch2D(
   return { didHit, t: bestT, nx: bestNx, nz: bestNz };
 }
 
+function startTackle(p: PlayerState, dirX: number, dirZ: number): void {
+  const stats = ARCHETYPE_STATS[p.archetype];
+  const len = Math.hypot(dirX, dirZ);
+  p.tackleDirX = len > 0.1 ? dirX / len : p.facingX;
+  p.tackleDirZ = len > 0.1 ? dirZ / len : p.facingZ;
+  p.facingX = p.tackleDirX;
+  p.facingZ = p.tackleDirZ;
+  p.yaw = Math.atan2(-p.facingX, -p.facingZ);
+  p.tackleTimer = stats.diveDuration;
+  p.tackleCooldown = TACKLE_COOLDOWN;
+  p.tackleHitDone = false;
+  p.tackleWhiffed = false;
+}
+
+/** The first button down chooses the action. Holding it changes power, never intent. */
+function updateHumanAction(
+  p: PlayerState, inp: HumanInput, dt: number, mx: number, mz: number,
+  hasBall: boolean, smartIncoming: boolean,
+): PlayerState['throwKind'] {
+  const len = Math.hypot(mx, mz);
+  const volley = !hasBall && (inp.volleyModHeld || smartIncoming || p.volleyBufferTimer > 0);
+  if (!hasBall && !volley) {
+    p.isCharging = false;
+    p.throwKind = null;
+    p.chargeRatio = 0;
+    p.volleyStance = false;
+    p.volleyHoldTime = 0;
+    if (inp.primaryJustPressed && p.tackleCooldown <= 0) {
+      startTackle(p, len > 0.2 ? mx : p.facingX, len > 0.2 ? mz : p.facingZ);
+    }
+    return null;
+  }
+
+  if (hasBall) {
+    p.volleyBufferTimer = 0;
+    p.volleyHoldTime = 0;
+  }
+  p.volleyStance = !hasBall && Boolean(inp.volleyModHeld);
+  const pressed = inp.shootJustPressed ? 'shot' : inp.primaryJustPressed ? 'pass' : null;
+  if (!p.isCharging && pressed) {
+    p.throwKind = pressed;
+    p.chargeRatio = 0;
+    p.aimX = len > 0.25 ? mx / len : p.facingX;
+    p.aimZ = len > 0.25 ? mz / len : p.facingZ;
+    if (volley) {
+      p.volleyBufferTimer = 0.40;
+      p.volleyHoldTime = 0;
+    }
+  }
+  if (!p.throwKind) return null;
+
+  const held = p.throwKind === 'shot' ? inp.shootHeld : inp.primaryHeld;
+  p.isCharging = Boolean(held);
+  if (held || pressed || volley) updateChargeAim(p, dt, inp, mx, mz);
+  if (held) {
+    p.chargeRatio = Math.min(1, p.chargeRatio + dt / ARCHETYPE_STATS[p.archetype].shotChargeTime);
+  }
+  if (volley) {
+    p.volleyHoldTime += dt;
+    p.volleyBufferTimer = held ? Math.max(p.volleyBufferTimer, 0.32) : Math.max(0, p.volleyBufferTimer - dt);
+    if (p.volleyBufferTimer > 0) {
+      p.volleyStance = true;
+    } else {
+      p.throwKind = null;
+      p.chargeRatio = 0;
+      p.volleyHoldTime = 0;
+    }
+    return null;
+  }
+  if (held) return null;
+  const kind = p.throwKind;
+  p.throwKind = null;
+  return kind;
+}
+
+function acceleratePlayer(
+  p: PlayerState, dt: number, dx: number, dz: number, hasBall: boolean, wantsSprint: boolean,
+): void {
+  const stats = ARCHETYPE_STATS[p.archetype];
+  const sprintMult = updateStaminaAndSprint(
+    p, dt, wantsSprint, Math.hypot(dx, dz) > 0.15,
+    !p.isCharging && !p.volleyStance && p.tackleTimer <= 0,
+  );
+  let speed = (hasBall ? stats.carrySpeed : stats.moveSpeed) * sprintMult;
+  if (p.isCharging) {
+    speed *= hasBall ? TUNING.chargeMoveScale : Math.min(0.85, TUNING.chargeMoveScale + 0.22);
+  }
+  const accel = p.isSprinting ? stats.accel * 1.25 : stats.accel;
+  p.vx = moveToward(p.vx, dx * speed, accel * dt);
+  p.vz = moveToward(p.vz, dz * speed, accel * dt);
+}
+
 /**
  * Shared client-side prediction step for a human-controlled player.
  * Mirrors GameSim.stepPlayer + processHumanInput kinematics exactly (movement,
@@ -230,9 +387,9 @@ export function predictLocalPlayerStep(
   if (p.pickupGraceTimer > 0) p.pickupGraceTimer = Math.max(0, p.pickupGraceTimer - dt);
   if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt * 4.5);
 
-  let desiredX = 0;
-  let desiredZ = 0;
-
+  if (p.stunTimer > 0 || p.tackleTimer > 0 || p.tackleRecoverTimer > 0) {
+    updateStaminaAndSprint(p, dt, false, false, false);
+  }
   if (p.stunTimer > 0) {
     p.stunTimer = Math.max(0, p.stunTimer - dt);
     p.vx = moveToward(p.vx, 0, 16.0 * dt);
@@ -261,104 +418,11 @@ export function predictLocalPlayerStep(
       mz /= mlen;
     }
 
-    if (hasBall) {
-      if (inp.primaryHeld) {
-        if (!p.isCharging) {
-          p.isCharging = true;
-          p.chargeRatio = 0;
-          if (mlen > 0.25) {
-            const ml = Math.hypot(mx, mz);
-            p.aimX = mx / ml;
-            p.aimZ = mz / ml;
-          } else {
-            p.aimX = p.facingX;
-            p.aimZ = p.facingZ;
-          }
-        }
-        p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
-
-        updateChargeAim(p, dt, inp, mx, mz);
-        desiredX = mx;
-        desiredZ = mz;
-      } else if (p.isCharging) {
-        p.isCharging = false;
-        p.chargeRatio = 0;
-        p.throwAnimTimer = 0.32;
-        desiredX = mx;
-        desiredZ = mz;
-      } else {
-        desiredX = mx;
-        desiredZ = mz;
-      }
-      p.volleyStance = false;
-      p.volleyBufferTimer = 0;
-      p.volleyHoldTime = 0;
-    } else {
-      const wantsVolley = Boolean(inp.volleyModHeld);
-      if (wantsVolley) {
-        p.volleyStance = true;
-        if (inp.primaryJustPressed) {
-          p.volleyBufferTimer = 0.40;
-          p.volleyHoldTime = 0;
-          p.chargeRatio = 0;
-          if (mlen > 0.25) {
-            p.aimX = mx / mlen;
-            p.aimZ = mz / mlen;
-          } else {
-            p.aimX = p.facingX;
-            p.aimZ = p.facingZ;
-          }
-        }
-        if (inp.primaryHeld) {
-          p.isCharging = true;
-          p.volleyBufferTimer = Math.max(p.volleyBufferTimer, 0.32);
-          p.volleyHoldTime += dt;
-          p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
-          updateChargeAim(p, dt, inp, mx, mz);
-        } else {
-          p.isCharging = false;
-          if (p.volleyBufferTimer > 0) {
-            p.volleyBufferTimer = Math.max(0, p.volleyBufferTimer - dt);
-            p.volleyHoldTime += dt;
-            if (mlen > 0.25) updateChargeAim(p, dt, inp, mx, mz);
-            if (p.volleyBufferTimer <= 0) {
-              p.chargeRatio = 0;
-              p.volleyHoldTime = 0;
-            }
-          } else {
-            p.chargeRatio = 0;
-            p.volleyHoldTime = 0;
-          }
-        }
-      } else {
-        p.volleyStance = false;
-        p.volleyBufferTimer = 0;
-        p.volleyHoldTime = 0;
-        p.isCharging = false;
-        p.chargeRatio = 0;
-        if (inp.primaryJustPressed && p.tackleCooldown <= 0) {
-          const dx = mlen > 0.2 ? mx / mlen : p.facingX;
-          const dz = mlen > 0.2 ? mz / mlen : p.facingZ;
-          const dlen = Math.hypot(dx, dz);
-          p.tackleDirX = dlen > 0.1 ? dx / dlen : p.facingX;
-          p.tackleDirZ = dlen > 0.1 ? dz / dlen : p.facingZ;
-          p.facingX = p.tackleDirX;
-          p.facingZ = p.tackleDirZ;
-          p.yaw = Math.atan2(-p.facingX, -p.facingZ);
-          p.tackleTimer = stats.diveDuration;
-          p.tackleCooldown = TACKLE_COOLDOWN;
-          p.tackleHitDone = false;
-          p.tackleWhiffed = false;
-        }
-      }
-      desiredX = mx;
-      desiredZ = mz;
+    if (updateHumanAction(p, inp, dt, mx, mz, hasBall, false)) {
+      p.chargeRatio = 0;
+      p.throwAnimTimer = 0.32;
     }
-
-    let maxSpd = hasBall ? stats.carrySpeed : stats.moveSpeed;
-    if (p.isCharging) maxSpd *= hasBall ? TUNING.chargeMoveScale : Math.min(0.85, TUNING.chargeMoveScale + 0.22);
-    p.vx = moveToward(p.vx, desiredX * maxSpd, stats.accel * dt);
-    p.vz = moveToward(p.vz, desiredZ * maxSpd, stats.accel * dt);
+    acceleratePlayer(p, dt, mx, mz, hasBall, Boolean(inp.sprintHeld));
   }
 
   p.x += p.vx * dt;
@@ -383,7 +447,7 @@ export function predictLocalPlayerStep(
   p.z = clamp(p.z, -PITCH_HALF_L + 0.65, PITCH_HALF_L - 0.65);
 
   const hspeed = Math.hypot(p.vx, p.vz);
-  if (p.isCharging && hasBall && Math.hypot(p.aimX, p.aimZ) > 0.01) {
+  if ((p.isCharging || p.volleyBufferTimer > 0) && Math.hypot(p.aimX, p.aimZ) > 0.01) {
     const len = Math.hypot(p.aimX, p.aimZ);
     p.facingX = p.aimX / len;
     p.facingZ = p.aimZ / len;
@@ -443,6 +507,7 @@ export class GameSim {
 
   players: PlayerState[] = [];
   humans = new Map<string, HumanSession>();
+  private readonly inputOwners: (string | null)[] = [];
   private lastProcessedInputSeq = new Map<string, number>();
   private pendingEvents: SimEvent[] = [];
 
@@ -470,6 +535,7 @@ export class GameSim {
       homeZ: slot.homeZ,
       controlledBy: null,
       isCharging: false,
+      throwKind: null,
       chargeRatio: 0,
       aimX: 0,
       aimZ: fz,
@@ -488,6 +554,10 @@ export class GameSim {
       stunHeavy: false,
       pickupGraceTimer: 0,
       hitFlash: 0,
+      stamina: 1,
+      isSprinting: false,
+      exhaustTimer: 0,
+      sprintRegenDelayTimer: 0,
       aiThinkTimer: 0,
       aiHoldTimer: 0,
       aiShotChargeTimer: 0,
@@ -566,14 +636,20 @@ export class GameSim {
   }
 
   private syncHumanAssignments(): void {
+    const assignments = new Map<number, string>();
+    for (const h of this.humans.values()) assignments.set(h.activePlayerId, h.clientId);
     for (const p of this.players) {
-      p.controlledBy = null;
-    }
-    for (const h of this.humans.values()) {
-      const p = this.players[h.activePlayerId];
-      if (p) {
-        p.controlledBy = h.clientId;
-      }
+      const next = assignments.get(p.id) ?? null;
+      if (next === p.controlledBy) continue;
+      p.controlledBy = next;
+      p.throwKind = null;
+      p.isCharging = false;
+      p.chargeRatio = 0;
+      p.aiShotChargeTimer = 0;
+      p.volleyBufferTimer = 0;
+      p.volleyHoldTime = 0;
+      p.volleyStance = false;
+      p.isSprinting = false;
     }
   }
 
@@ -738,9 +814,11 @@ export class GameSim {
       };
     }
 
+    let carrierAssigned = false;
     for (const h of this.humans.values()) {
-      if (kickoffCarrier && h.team === kickoffCarrier.team) {
+      if (kickoffCarrier && h.team === kickoffCarrier.team && !carrierAssigned) {
         h.activePlayerId = kickoffCarrier.id;
+        carrierAssigned = true;
       } else {
         h.activePlayerId = this.findAvailablePlayerOnTeam(h.team, h.clientId);
       }
@@ -755,6 +833,7 @@ export class GameSim {
     p.vx = 0;
     p.vz = 0;
     p.isCharging = false;
+    p.throwKind = null;
     p.chargeRatio = 0;
     p.volleyStance = false;
     p.volleyBufferTimer = 0;
@@ -767,6 +846,10 @@ export class GameSim {
     p.stunHeavy = false;
     p.pickupGraceTimer = 0;
     p.throwAnimTimer = 0;
+    p.stamina = 1;
+    p.isSprinting = false;
+    p.exhaustTimer = 0;
+    p.sprintRegenDelayTimer = 0;
     p.aiHoldTimer = 0;
     p.aiShotChargeTimer = 0;
     p.facingX = 0;
@@ -831,9 +914,12 @@ export class GameSim {
       }
     }
 
-    // Update every player
+    // A pass can switch control in the middle of this loop. Never apply the same
+    // press twice (a sub-tick pass would otherwise make its receiver dive).
+    for (const p of this.players) this.inputOwners[p.id] = p.controlledBy;
     for (const p of this.players) {
-      this.stepPlayer(p, dt, p.controlledBy ? inputs.get(p.controlledBy) : undefined);
+      const owner = this.inputOwners[p.id];
+      this.stepPlayer(p, dt, owner && owner === p.controlledBy ? inputs.get(owner) : undefined);
     }
 
     // Soft player-to-player body separation so players don't stack inside each other
@@ -870,36 +956,20 @@ export class GameSim {
   }
 
   private switchHumanPlayer(h: HumanSession): void {
-    const taken = new Set<number>();
-    for (const other of this.humans.values()) {
-      if (other.clientId !== h.clientId) taken.add(other.activePlayerId);
-    }
-    const candidates = this.players.filter(
-      (p) => p.team === h.team && p.id !== h.activePlayerId && !taken.has(p.id),
-    );
-    if (candidates.length === 0) return;
-
-    if (this.mode === 'free_roam') {
-      // Cycle cleanly through your team in Free Roam so you can inspect Brawler & Striker easily!
-      const teamAll = this.players.filter((p) => p.team === h.team && !taken.has(p.id));
-      const idx = teamAll.findIndex((p) => p.id === h.activePlayerId);
-      const next = teamAll[(idx + 1) % teamAll.length];
-      if (next) {
-        h.activePlayerId = next.id;
-        this.syncHumanAssignments();
-      }
-      return;
-    }
-
-    let best = candidates[0];
-    let bestD = Infinity;
-    for (const p of candidates) {
+    // Include the current player so another press never switches away from
+    // the closest teammate. Prefer them on a tie, too.
+    const current = this.players[h.activePlayerId];
+    let best = current;
+    let bestD = Math.hypot(current.x - this.ball.x, current.z - this.ball.z);
+    for (const p of this.players) {
+      if (p.team !== h.team || p.controlledBy !== null) continue;
       const d = Math.hypot(p.x - this.ball.x, p.z - this.ball.z);
       if (d < bestD) {
         bestD = d;
         best = p;
       }
     }
+    if (best === current) return;
     h.activePlayerId = best.id;
     h.autoSwitchCooldown = 0.4;
     this.syncHumanAssignments();
@@ -972,10 +1042,12 @@ export class GameSim {
     let desiredZ = 0;
 
     if (p.stunTimer > 0) {
+      updateStaminaAndSprint(p, dt, false, false, false);
       p.stunTimer = Math.max(0, p.stunTimer - dt);
       p.vx = moveToward(p.vx, 0, 16.0 * dt);
       p.vz = moveToward(p.vz, 0, 16.0 * dt);
     } else if (p.tackleTimer > 0) {
+      updateStaminaAndSprint(p, dt, false, false, false);
       p.tackleTimer = Math.max(0, p.tackleTimer - dt);
       const tNorm = clamp(p.tackleTimer / Math.max(stats.diveDuration, 0.01), 0, 1);
       const diveSpd = lerp(stats.diveSpeed * 0.72, stats.diveSpeed, tNorm);
@@ -987,27 +1059,25 @@ export class GameSim {
         p.tackleRecoverTimer = TACKLE_WHIFF_RECOVER;
       }
     } else if (p.tackleRecoverTimer > 0) {
+      updateStaminaAndSprint(p, dt, false, false, false);
       p.tackleRecoverTimer = Math.max(0, p.tackleRecoverTimer - dt);
       p.vx = moveToward(p.vx, 0, 15.5 * dt);
       p.vz = moveToward(p.vz, 0, 15.5 * dt);
       if (p.tackleRecoverTimer <= 0) p.tackleWhiffed = false;
     } else {
+      let wantsSprint = false;
       if (p.controlledBy && humanInput) {
         const res = this.processHumanInput(p, dt, humanInput);
         desiredX = res.x;
         desiredZ = res.z;
-      } else if (this.mode === 'match' && this.kickoffPause <= 0 && !this.matchOver) {
+        wantsSprint = Boolean(humanInput.sprintHeld);
+      } else if (!p.controlledBy && this.mode === 'match' && this.kickoffPause <= 0 && !this.matchOver) {
         const res = this.processAI(p, dt);
         desiredX = res.x;
         desiredZ = res.z;
       }
 
-      let maxSpd = hasBall ? stats.carrySpeed : stats.moveSpeed;
-      if (p.isCharging) {
-        maxSpd *= hasBall ? TUNING.chargeMoveScale : Math.min(0.85, TUNING.chargeMoveScale + 0.22);
-      }
-      p.vx = moveToward(p.vx, desiredX * maxSpd, stats.accel * dt);
-      p.vz = moveToward(p.vz, desiredZ * maxSpd, stats.accel * dt);
+      acceleratePlayer(p, dt, desiredX, desiredZ, hasBall, wantsSprint);
     }
 
     p.x += p.vx * dt;
@@ -1081,7 +1151,7 @@ export class GameSim {
       const volleyPrimed =
         !isActivelySliding &&
         p.controlledBy !== null &&
-        (p.volleyBufferTimer > 0 || (p.volleyStance && Boolean(humanInput?.primaryHeld)));
+        p.volleyBufferTimer > 0 && p.throwKind !== null;
       const catchR = volleyPrimed
         ? 1.62
         : freeRoamTeammateCatch
@@ -1198,7 +1268,6 @@ export class GameSim {
     dt: number,
     inp: HumanInput,
   ): { x: number; z: number } {
-    const stats = ARCHETYPE_STATS[p.archetype];
     const hasBall = this.ball.carrierId === p.id;
     let mx = inp.moveX;
     let mz = inp.moveZ;
@@ -1208,88 +1277,9 @@ export class GameSim {
       mz /= mlen;
     }
 
-    if (hasBall) {
-      p.volleyStance = false;
-      p.volleyBufferTimer = 0;
-      p.volleyHoldTime = 0;
-      if (inp.primaryHeld) {
-        if (!p.isCharging) {
-          p.isCharging = true;
-          p.chargeRatio = 0;
-          if (mlen > 0.25) {
-            const ml = Math.hypot(mx, mz);
-            p.aimX = mx / ml;
-            p.aimZ = mz / ml;
-          } else {
-            p.aimX = p.facingX;
-            p.aimZ = p.facingZ;
-          }
-        }
-        p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
-
-        // Same controls as normal running, just slowed (TUNING.chargeMoveScale); aim follows movement or cursor
-        updateChargeAim(p, dt, inp, mx, mz);
-        return { x: mx, z: mz };
-      } else if (p.isCharging) {
-        this.releaseThrow(p, p.aimX, p.aimZ);
-      }
-    } else {
-      // Volley Stance: either Left Trigger / Q gimmick override OR smart auto-detection on incoming loose balls
-      const wantsOverride = Boolean(inp.volleyModHeld);
-      const smartIncoming = TUNING.volleySmartAuto && this.isBallIncomingForVolley(p);
-      const volleyMode = wantsOverride || smartIncoming || p.volleyBufferTimer > 0;
-
-      if (volleyMode) {
-        if (inp.primaryJustPressed) {
-          p.volleyBufferTimer = 0.40;
-          p.volleyHoldTime = 0;
-          p.chargeRatio = 0;
-          if (mlen > 0.25) {
-            p.aimX = mx / mlen;
-            p.aimZ = mz / mlen;
-          } else {
-            p.aimX = p.facingX;
-            p.aimZ = p.facingZ;
-          }
-        }
-
-        if (inp.primaryHeld && (wantsOverride || smartIncoming || p.isCharging || p.volleyBufferTimer > 0)) {
-          p.isCharging = true;
-          p.volleyBufferTimer = Math.max(p.volleyBufferTimer, 0.34);
-          p.volleyHoldTime += dt;
-          p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
-          updateChargeAim(p, dt, inp, mx, mz);
-        } else {
-          p.isCharging = false;
-          if (p.volleyBufferTimer > 0) {
-            p.volleyBufferTimer = Math.max(0, p.volleyBufferTimer - dt);
-            p.volleyHoldTime += dt;
-            if (mlen > 0.25) updateChargeAim(p, dt, inp, mx, mz);
-            if (p.volleyBufferTimer <= 0) {
-              p.chargeRatio = 0;
-              p.volleyHoldTime = 0;
-            }
-          } else {
-            p.chargeRatio = 0;
-            p.volleyHoldTime = 0;
-          }
-        }
-
-        p.volleyStance = wantsOverride || p.isCharging || p.volleyBufferTimer > 0;
-      } else {
-        p.volleyStance = false;
-        p.volleyBufferTimer = 0;
-        p.volleyHoldTime = 0;
-        p.isCharging = false;
-        p.chargeRatio = 0;
-        if (inp.primaryJustPressed && p.tackleCooldown <= 0) {
-          const dx = mlen > 0.2 ? mx / mlen : p.facingX;
-          const dz = mlen > 0.2 ? mz / mlen : p.facingZ;
-          this.startTackle(p, dx, dz);
-        }
-      }
-    }
-
+    const smartIncoming = TUNING.volleySmartAuto && this.isBallIncomingForVolley(p);
+    const kind = updateHumanAction(p, inp, dt, mx, mz, hasBall, smartIncoming);
+    if (kind) this.releaseThrow(p, p.aimX, p.aimZ, kind);
     return { x: mx, z: mz };
   }
 
@@ -1300,6 +1290,8 @@ export class GameSim {
     let tx = dirLen > 0.1 ? p.aimX / dirLen : p.facingX;
     let tz = dirLen > 0.1 ? p.aimZ / dirLen : p.facingZ;
 
+    const isPass = p.throwKind === 'pass';
+    p.throwKind = null;
     const rawCharge = p.chargeRatio;
     const isAir = this.ball.y >= 0.72;
     const isPerfect = p.volleyHoldTime <= 0.18;
@@ -1315,18 +1307,16 @@ export class GameSim {
     p.facingZ = tz;
     p.yaw = Math.atan2(-tx, -tz);
 
-    // Quick-tap buffered volley near a teammate -> lightning-fast ONE-TOUCH PASS!
-    let oneTouchMate: PlayerState | null = null;
-    if (rawCharge < QUICK_PASS_CHARGE_THRESHOLD) {
-      oneTouchMate = findQuickPassTarget(this.players, p, tx, tz);
-    }
-
-    if (oneTouchMate) {
-      const dx = oneTouchMate.x - p.x;
-      const dz = oneTouchMate.z - p.z;
-      const d = Math.hypot(dx, dz) || 1;
-      tx = dx / d;
-      tz = dz / d;
+    // One-touch passes can also be played into space when no teammate is in the cone.
+    if (isPass) {
+      const oneTouchMate = findQuickPassTarget(this.players, p, tx, tz);
+      if (oneTouchMate) {
+        const dx = oneTouchMate.x - p.x;
+        const dz = oneTouchMate.z - p.z;
+        const d = Math.hypot(dx, dz) || 1;
+        tx = dx / d;
+        tz = dz / d;
+      }
 
       const passSpd = lerp(stats.throwMinSpeed, stats.throwMaxSpeed, 0.28) * 1.15;
       this.ball.carrierId = -1;
@@ -1345,7 +1335,7 @@ export class GameSim {
       this.ball.aftertouchLoft = 0;
 
       // Switch human mid-flight to next receiver so they can chain tiki-taka one-touches!
-      if (p.controlledBy && oneTouchMate.controlledBy === null) {
+      if (p.controlledBy && oneTouchMate?.controlledBy === null) {
         const h = this.humans.get(p.controlledBy);
         if (h) {
           h.activePlayerId = oneTouchMate.id;
@@ -1429,18 +1419,18 @@ export class GameSim {
     });
   }
 
-  private releaseThrow(p: PlayerState, dirX: number, dirZ: number): void {
+  private releaseThrow(p: PlayerState, dirX: number, dirZ: number, kind?: 'pass' | 'shot'): void {
     const stats = ARCHETYPE_STATS[p.archetype];
     p.isCharging = false;
     let len = Math.hypot(dirX, dirZ);
     let tx = len > 0.1 ? dirX / len : p.facingX;
     let tz = len > 0.1 ? dirZ / len : p.facingZ;
 
-    // Quick tap pass assist (<35% charge snaps toward open teammate in cone!)
+    // Preserve the AI's existing charge heuristic. Human actions always carry explicit intent.
     const charge = p.chargeRatio;
-    let usedAutoPass = false;
+    const isPass = kind ? kind === 'pass' : charge < AI_QUICK_PASS_THRESHOLD;
     let autoPassMate: PlayerState | null = null;
-    if (charge < QUICK_PASS_CHARGE_THRESHOLD) {
+    if (isPass) {
       const bestMate = findQuickPassTarget(this.players, p, tx, tz);
       if (bestMate) {
         const dx = bestMate.x - p.x;
@@ -1448,13 +1438,11 @@ export class GameSim {
         const d = Math.hypot(dx, dz) || 1;
         tx = dx / d;
         tz = dz / d;
-        usedAutoPass = true;
         autoPassMate = bestMate;
       }
     }
 
-    // Apply archetype accuracy spread on charged shots (quick tap passes stay crisp!)
-    if (charge >= QUICK_PASS_CHARGE_THRESHOLD && stats.shotSpreadDeg > 0.1) {
+    if (!isPass && stats.shotSpreadDeg > 0.1) {
       const effDeg = lerp(stats.shotSpreadDeg, stats.shotSpreadDeg * 0.72, charge);
       const jitter = (randRange(-effDeg, effDeg) * Math.PI) / 180;
       const c = Math.cos(jitter);
@@ -1480,9 +1468,8 @@ export class GameSim {
     this.lastThrowerId = p.id;
     this.throwerLockTimer = 0.28;
 
-    // Enable post-throw Aftertouch on human shots & long/manual passes!
-    // Quick auto-locked short passes stay crisp; charged shots & long passes can bend, dip, or loft in flight.
-    if (p.controlledBy !== null && (charge >= QUICK_PASS_CHARGE_THRESHOLD || !usedAutoPass)) {
+    // Only shots accept aftertouch. A pass into space stays on the aimed line.
+    if (p.controlledBy !== null && !isPass) {
       const power = lerp(0.55, 1.0, clamp((charge - 0.15) / 0.85, 0, 1));
       this.aftertouchClientId = p.controlledBy;
       this.aftertouchMaxTime = lerp(0.55, 0.98, charge) * TUNING.aftertouchWindow;
@@ -1496,9 +1483,8 @@ export class GameSim {
       this.clearAftertouch();
       this.ball.aftertouchSpin = 0;
       this.ball.aftertouchLoft = 0;
-      // On a crisp quick pass (<35%, no aftertouch), switch control mid-flight to the target teammate
-      // so even in 1P Solo / Free Roam you can immediately buffer a One-Touch Pass or Volley before it arrives!
-      if (usedAutoPass && autoPassMate && p.controlledBy && autoPassMate.controlledBy === null) {
+      // Switch to an available receiver in flight so they can prepare a one-touch play.
+      if (autoPassMate && p.controlledBy && autoPassMate.controlledBy === null) {
         const h = this.humans.get(p.controlledBy);
         if (h) {
           h.activePlayerId = autoPassMate.id;
@@ -1511,20 +1497,6 @@ export class GameSim {
     p.chargeRatio = 0;
     p.throwAnimTimer = 0.32;
     this.pendingEvents.push({ type: 'throw', team: p.team, x: p.x, z: p.z });
-  }
-
-  private startTackle(p: PlayerState, dirX: number, dirZ: number): void {
-    const stats = ARCHETYPE_STATS[p.archetype];
-    const len = Math.hypot(dirX, dirZ);
-    p.tackleDirX = len > 0.1 ? dirX / len : p.facingX;
-    p.tackleDirZ = len > 0.1 ? dirZ / len : p.facingZ;
-    p.facingX = p.tackleDirX;
-    p.facingZ = p.tackleDirZ;
-    p.yaw = Math.atan2(-p.facingX, -p.facingZ);
-    p.tackleTimer = stats.diveDuration;
-    p.tackleCooldown = TACKLE_COOLDOWN;
-    p.tackleHitDone = false;
-    p.tackleWhiffed = false;
   }
 
   private checkTackleHits(attacker: PlayerState): void {
@@ -1550,6 +1522,10 @@ export class GameSim {
         other.stunTimer = clamp(rawStun, 0.45, 1.85);
         other.stunHeavy = heavy || rawStun >= 1.05;
         other.isCharging = false;
+        other.throwKind = null;
+        other.volleyStance = false;
+        other.volleyBufferTimer = 0;
+        other.isSprinting = false;
         other.chargeRatio = 0;
         other.tackleTimer = 0;
         other.hitFlash = 1.0;
@@ -1739,7 +1715,7 @@ export class GameSim {
         const kz = oppCarrier.z - p.z;
         const kd = Math.hypot(kx, kz);
         if (kd < 3.4 && oppCarrier.pickupGraceTimer <= 0.08 && p.tackleCooldown <= 0 && kd > 0.2) {
-          this.startTackle(p, kx / kd, kz / kd);
+          startTackle(p, kx / kd, kz / kd);
           return { x: 0, z: 0 };
         }
         return kd > 0.25 ? this.steerAroundObstacles(p, kx / kd, kz / kd, dt) : { x: 0, z: 0 };
@@ -1754,7 +1730,7 @@ export class GameSim {
           targetX = clamp(this.ball.x + this.ball.vx * tHit, -GOAL_HALF_W + 0.35, GOAL_HALF_W - 0.35);
           const dxHit = targetX - p.x;
           if (Math.abs(dxHit) > 1.25 && Math.abs(dxHit) < 3.6 && tHit < 0.45 && p.tackleCooldown <= 0) {
-            this.startTackle(p, Math.sign(dxHit), 0);
+            startTackle(p, Math.sign(dxHit), 0);
           }
         }
       }
@@ -1789,7 +1765,7 @@ export class GameSim {
         const lz = carrier.z + carrier.vz * leadT - p.z;
         const ll = Math.hypot(lx, lz);
         if (ll > 0.1) {
-          this.startTackle(p, lx / ll, lz / ll);
+          startTackle(p, lx / ll, lz / ll);
           p.aiThinkTimer = p.archetype === 'brawler' ? randRange(0.55, 0.95) : randRange(0.85, 1.35);
           return { x: 0, z: 0 };
         }

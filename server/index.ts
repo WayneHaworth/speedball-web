@@ -97,6 +97,10 @@ wss.on('connection', (ws) => {
           rc.input.steerX = Number(inp.steerX ?? 0);
           rc.input.steerZ = Number(inp.steerZ ?? 0);
           rc.input.primaryHeld = Boolean(inp.primaryHeld);
+          rc.input.shootHeld = Boolean(inp.shootHeld);
+          rc.input.shootJustPressed = rc.input.shootJustPressed || Boolean(inp.shootJustPressed);
+          rc.input.sprintHeld = Boolean(inp.sprintHeld);
+          rc.input.volleyModHeld = Boolean(inp.volleyModHeld);
           rc.input.primaryJustPressed = rc.input.primaryJustPressed || Boolean(inp.primaryJustPressed);
           rc.input.switchJustPressed = rc.input.switchJustPressed || Boolean(inp.switchJustPressed);
           rc.input.useMouseAim = Boolean(inp.useMouseAim);
@@ -138,6 +142,7 @@ setInterval(() => {
     for (const [cid, rc] of room.clients) {
       inputMap.set(cid, { ...rc.input });
       rc.input.primaryJustPressed = false;
+      rc.input.shootJustPressed = false;
       rc.input.switchJustPressed = false;
     }
 

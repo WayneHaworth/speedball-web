@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { mrt, output, vec4 } from 'three/tsl';
+import {
+  acos, cameraWorldMatrix, clamp, dot, materialColor, mix, modelPosition,
+  mrt, positionWorld, smoothstep, uniform, vec3,
+} from 'three/tsl';
 import type { PlayerArchetype } from '../sim/constants.ts';
 import type { PlayerState } from '../sim/types.ts';
 
+export type RingDisplay = 'all' | 'active' | 'off';
 export type IndicatorStyle = 'fat' | 'chevron' | 'pulse' | 'reticle';
 
 export const INDICATOR_STYLES: { id: IndicatorStyle; label: string }[] = [
@@ -20,43 +24,6 @@ const TEAM_COLOR_SELECTED_RED = 0xff4d4d;
 const VOLLEY_READY_HEX = 0x5cf8ff;
 const VOLLEY_ACTIVE_HEX = 0xffe040;
 const WHITE_COLOR = new THREE.Color(0xffffff);
-
-let cachedRingAuraTexture: THREE.CanvasTexture | null = null;
-
-/**
- * Lazily generates a shared radial ring-glow CanvasTexture (100% WebGPU + WebGL2 compatible).
- * Transparent in the center so boot contact shadows remain crisp, peaking in a soft neon halo
- * around ~58% radius and fading smoothly to zero at the outer edge.
- */
-function getRingAuraTexture(): THREE.CanvasTexture {
-  if (cachedRingAuraTexture) return cachedRingAuraTexture;
-
-  const size = 128;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  const half = size * 0.5;
-
-  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
-  grad.addColorStop(0.45, 'rgba(255, 255, 255, 0.0)');
-  grad.addColorStop(0.54, 'rgba(255, 255, 255, 0.50)');
-  grad.addColorStop(0.60, 'rgba(255, 255, 255, 0.90)');
-  grad.addColorStop(0.70, 'rgba(255, 255, 255, 0.38)');
-  grad.addColorStop(0.86, 'rgba(255, 255, 255, 0.08)');
-  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-
-  ctx.clearRect(0, 0, size, size);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  cachedRingAuraTexture = tex;
-  return tex;
-}
 
 function createChevronShape(
   frontStart: number,
@@ -75,13 +42,15 @@ function createChevronShape(
   return s;
 }
 
-/**
- * Self-contained floor + overhead player selection indicator with 4 selectable high-contrast styles,
- * team rings for unselected players, P2 color override support, and Volley Stance pulse integration.
- * Uses only standard Three.js geometries & MeshBasicMaterial for full WebGPURenderer compatibility.
- */
+/** Selection and stamina share one ground ring. The inner rim always identifies the player. */
 export class PlayerIndicator {
+  private display: RingDisplay = 'all';
   private readonly team: 0 | 1;
+  private readonly bandMesh: THREE.Mesh;
+  private readonly coreMesh: THREE.Mesh;
+  private readonly teamShapes: [THREE.RingGeometry, THREE.RingGeometry];
+  private readonly bandShapes: [THREE.RingGeometry, THREE.RingGeometry];
+  private readonly coreShapes: [THREE.RingGeometry, THREE.RingGeometry];
   private readonly root: THREE.Group;
 
   // Unselected thin team ring
@@ -96,11 +65,12 @@ export class PlayerIndicator {
   private readonly pulseRingMesh: THREE.Mesh;
   private readonly reticleGroup: THREE.Group;
   private readonly reticleSpinGroup: THREE.Group;
+  private readonly stamina = uniform(1);
+  private readonly spentColor = uniform(new THREE.Color());
 
-  // Shared materials tinted dynamically each frame (write into MRT `emissive` for true selective bloom!)
+  private readonly bandMat: MeshBasicNodeMaterial;
   private readonly primaryMat: MeshBasicNodeMaterial;
   private readonly coreMat: MeshBasicNodeMaterial;
-  private readonly auraMat: MeshBasicNodeMaterial;
   private readonly pulseMat: MeshBasicNodeMaterial;
 
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
@@ -123,74 +93,38 @@ export class PlayerIndicator {
     const unselectedHex = team === 0 ? TEAM_COLOR_UNSELECTED_BLUE : TEAM_COLOR_UNSELECTED_RED;
     const selectedHex = team === 0 ? TEAM_COLOR_SELECTED_BLUE : TEAM_COLOR_SELECTED_RED;
 
-    const makeGlowMat = (params: ConstructorParameters<typeof MeshBasicNodeMaterial>[0], bloomGain: number) => {
-      const m = new MeshBasicNodeMaterial(params);
-      m.mrtNode = mrt({ emissive: vec4(output.rgb.mul(bloomGain), output.a) });
-      return this.trackMat(m);
+    // All player markings stay in the colour pass, even at a zero bloom threshold.
+    const makeIndicatorMat = (color: number, opacity: number) => {
+      const mat = new MeshBasicNodeMaterial({
+        color, opacity, transparent: true, side: THREE.DoubleSide, depthWrite: false,
+      });
+      mat.mrtNode = mrt({ emissive: vec3(0) });
+      return this.trackMat(mat);
     };
 
-    // --- 1. Unselected thin team ring (writes cleanly into MRT emissive for crisp neon bloom!) ---
-    this.unselectedMat = makeGlowMat(
-      {
-        color: unselectedHex,
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      },
-      1.15,
-    );
+    this.unselectedMat = makeIndicatorMat(unselectedHex, 0.85);
     const thinGeo = this.trackGeo(new THREE.RingGeometry(rInner, rInner + 0.07, 48));
+    this.teamShapes = [thinGeo, this.trackGeo(new THREE.RingGeometry(rInner, rInner + 0.06, 48))];
     this.unselectedRing = new THREE.Mesh(thinGeo, this.unselectedMat);
     this.unselectedRing.rotation.x = -Math.PI / 2;
     this.unselectedRing.position.y = 0.022;
     this.unselectedRing.renderOrder = 2;
     this.root.add(this.unselectedRing);
 
-    // --- 2. Selected indicator materials ---
-    this.primaryMat = makeGlowMat(
-      {
-        color: selectedHex,
-        transparent: true,
-        opacity: 0.95,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      },
-      1.45,
-    );
-    this.coreMat = makeGlowMat(
-      {
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.98,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      },
-      1.75,
-    );
-    this.auraMat = makeGlowMat(
-      {
-        map: getRingAuraTexture(),
-        color: selectedHex,
-        transparent: true,
-        opacity: 0.52,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      },
-      0.85,
-    );
-    this.pulseMat = makeGlowMat(
-      {
-        color: selectedHex,
-        transparent: true,
-        opacity: 0.75,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      },
-      1.2,
-    );
+    this.primaryMat = makeIndicatorMat(selectedHex, 0.95);
+    this.coreMat = makeIndicatorMat(0xffffff, 0.98);
+    this.pulseMat = makeIndicatorMat(selectedHex, 0.75);
+    this.bandMat = makeIndicatorMat(selectedHex, 0.95);
+
+    // Measure around the band from its camera-facing edge. The gap opens at
+    // the far edge and stays put as the player turns or the reticle spins.
+    const radial = positionWorld.sub(modelPosition).xz.normalize();
+    const towardCamera = cameraWorldMatrix.element(2).xz.normalize();
+    const fraction = acos(clamp(dot(radial, towardCamera), -1, 1)).div(Math.PI);
+    // Extend the endpoints by the feather width so full and empty have no seam.
+    const edge = this.stamina.mul(1.012).sub(0.006);
+    const filled = smoothstep(-0.006, 0.006, edge.sub(fraction));
+    this.bandMat.colorNode = mix(this.spentColor, materialColor.rgb, filled);
 
     this.selectedGroup = new THREE.Group();
     this.selectedGroup.visible = false;
@@ -200,33 +134,26 @@ export class PlayerIndicator {
     this.floorGroup = new THREE.Group();
     this.selectedGroup.add(this.floorGroup);
 
-    // Soft outer radial aura plane shared across all 4 selected styles
-    const auraRadius = (rInner + 0.1) / 0.58;
-    const auraGeo = this.trackGeo(new THREE.PlaneGeometry(auraRadius * 2, auraRadius * 2));
-    const auraMesh = new THREE.Mesh(auraGeo, this.auraMat);
-    auraMesh.rotation.x = -Math.PI / 2;
-    auraMesh.position.y = 0.024;
-    auraMesh.renderOrder = 2;
-    this.floorGroup.add(auraMesh);
-
-    // --- Style base: Bold Fat Ring (used by 'fat', 'chevron', 'beacon') ---
+    // Base band shared by the fat, chevron and pulse styles.
     // Total band width ~0.27m (rInner - 0.04 to rInner + 0.23) + crisp white-hot inner rim
     this.fatBaseGroup = new THREE.Group();
     this.floorGroup.add(this.fatBaseGroup);
 
     const fatBandGeo = this.trackGeo(new THREE.RingGeometry(rInner - 0.04, rInner + 0.23, 64));
-    const fatBandMesh = new THREE.Mesh(fatBandGeo, this.primaryMat);
-    fatBandMesh.rotation.x = -Math.PI / 2;
-    fatBandMesh.position.y = 0.026;
-    fatBandMesh.renderOrder = 3;
-    this.fatBaseGroup.add(fatBandMesh);
+    this.bandShapes = [fatBandGeo, this.trackGeo(new THREE.RingGeometry(rInner, rInner + 0.18, 64))];
+    this.bandMesh = new THREE.Mesh(fatBandGeo, this.bandMat);
+    this.bandMesh.rotation.x = -Math.PI / 2;
+    this.bandMesh.position.y = 0.026;
+    this.bandMesh.renderOrder = 3;
+    this.fatBaseGroup.add(this.bandMesh);
 
     const fatCoreGeo = this.trackGeo(new THREE.RingGeometry(rInner - 0.02, rInner + 0.055, 64));
-    const fatCoreMesh = new THREE.Mesh(fatCoreGeo, this.coreMat);
-    fatCoreMesh.rotation.x = -Math.PI / 2;
-    fatCoreMesh.position.y = 0.029;
-    fatCoreMesh.renderOrder = 4;
-    this.fatBaseGroup.add(fatCoreMesh);
+    this.coreShapes = [fatCoreGeo, this.trackGeo(new THREE.RingGeometry(rInner, rInner + 0.04, 64))];
+    this.coreMesh = new THREE.Mesh(fatCoreGeo, this.coreMat);
+    this.coreMesh.rotation.x = -Math.PI / 2;
+    this.coreMesh.position.y = 0.029;
+    this.coreMesh.renderOrder = 4;
+    this.fatBaseGroup.add(this.coreMesh);
 
     // --- Style 'chevron': Directional forward arrow right in front of feet (-Z) ---
     this.chevronGroup = new THREE.Group();
@@ -283,7 +210,7 @@ export class PlayerIndicator {
       const segGeo = this.trackGeo(
         new THREE.RingGeometry(rInner + 0.06, rInner + 0.27, 18, 1, start, arcSpan),
       );
-      const segMesh = new THREE.Mesh(segGeo, this.primaryMat);
+      const segMesh = new THREE.Mesh(segGeo, this.bandMat);
       segMesh.rotation.x = -Math.PI / 2;
       segMesh.position.y = 0.026;
       segMesh.renderOrder = 3;
@@ -299,6 +226,7 @@ export class PlayerIndicator {
       notchMesh.renderOrder = 4;
       this.reticleSpinGroup.add(notchMesh);
     }
+    this.setDisplay('all');
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -311,6 +239,14 @@ export class PlayerIndicator {
     return mat;
   }
 
+  setDisplay(display: RingDisplay, slim = true): void {
+    this.display = display;
+    this.unselectedRing.geometry = this.teamShapes[slim ? 1 : 0];
+    this.bandMesh.geometry = this.bandShapes[slim ? 1 : 0];
+    this.coreMesh.geometry = this.coreShapes[slim ? 1 : 0];
+    this.bandMat.opacity = slim ? 0.83 : 0.95;
+  }
+
   update(
     dt: number,
     state: PlayerState,
@@ -320,6 +256,7 @@ export class PlayerIndicator {
   ): void {
     this.elapsed += dt;
 
+    this.root.visible = this.display === 'all' || (this.display === 'active' && isLocalHuman);
     this.unselectedRing.visible = !isLocalHuman;
     this.selectedGroup.visible = isLocalHuman;
 
@@ -342,9 +279,8 @@ export class PlayerIndicator {
     this.tmpPrimary.setHex(baseHex);
 
     // Volley Stance visual integration: pulse brightly toward electric gold (charging/buffered)
-    // or electric cyan-white (LT stance ready), with an energetic scale & glow pulse.
+    // or electric cyan-white (LT stance ready), with a gentle scale pulse.
     let floorScale = 1.0 + 0.018 * Math.sin(this.elapsed * 4.0);
-    let auraOpacity = 0.50;
     let spinSpeed = 1.5;
     let coreMix = 0.72;
 
@@ -358,7 +294,6 @@ export class PlayerIndicator {
 
       this.tmpPrimary.lerp(this.tmpVolleyTarget, colorMix);
       floorScale = 1.03 + (isVolleyHot ? 0.085 : 0.055) * wave;
-      auraOpacity = (isVolleyHot ? 0.72 : 0.60) + 0.24 * wave;
       spinSpeed = isVolleyHot ? 4.4 : 3.0;
       coreMix = 0.78 + 0.18 * wave;
     }
@@ -367,8 +302,15 @@ export class PlayerIndicator {
 
     this.primaryMat.color.copy(this.tmpPrimary);
     this.coreMat.color.copy(this.tmpCore);
-    this.auraMat.color.copy(this.tmpPrimary);
-    this.auraMat.opacity = auraOpacity;
+    this.stamina.value = THREE.MathUtils.clamp(state.stamina, 0, 1);
+    this.bandMat.color.copy(this.tmpPrimary);
+    this.spentColor.value.copy(this.tmpPrimary).multiplyScalar(0.06);
+    if (state.exhaustTimer > 0) {
+      // Pulse only the depleted area. The refilling band still shows the actual reserve.
+      this.spentColor.value.setHex(0xff3547).multiplyScalar(0.44 + 0.26 * Math.sin(this.elapsed * 13));
+    } else if (state.stamina < 0.3) {
+      this.bandMat.color.setHex(0xffb632);
+    }
 
     this.floorGroup.scale.setScalar(floorScale);
 
