@@ -30,17 +30,16 @@ import {
   WARP_POSITIONS,
 } from '../sim/constants.ts';
 import type { BallState, SimEvent } from '../sim/types.ts';
+import { DeckFloor } from './deckFloor.ts';
 import {
   createChainLinkTexture,
   createContactShadowTexture,
   createHexForcefieldTexture,
   createLaserCurtainTexture,
   createLedRibbonTexture,
-  createPitchTextures,
   createSoftSmokeTexture,
   createWarpPortalTexture,
   getHoloDigitTexture,
-  type PitchTextures,
 } from './textures.ts';
 
 export type GoalStyle = 'hex' | 'cage' | 'gate';
@@ -118,7 +117,7 @@ export class ArenaScene {
   smokeDensity = 0.05;
   smokeSpeed = 0.0;
   smokeHeight = 0.20;
-  private pitchTex: PitchTextures;
+  private deck: DeckFloor;
   private pomDepthUniform = uniform(0.06);
   private bevelStrengthUniform = uniform(0.35);
   private cavityAoUniform = uniform(0.35);
@@ -181,70 +180,14 @@ export class ArenaScene {
     this.ballSpot.target = this.ballSpotTarget;
     this.group.add(this.ballSpot);
 
-    // 2. Gunmetal Steel Pitch Floor with True WebGPU Parallax Occlusion Mapping (POM) + Sobel Normal Map!
-    this.pitchTex = createPitchTextures(1.4);
-    const pitchTex = this.pitchTex;
-    const floorGeo = new THREE.PlaneGeometry(PITCH_HALF_W * 2, PITCH_HALF_L * 2);
-
-    // 12-step Steep Parallax Occlusion Mapping + linear refinement in TSL (compiles natively to WebGPU WGSL & WebGL2!)
-    const pomDepthU = this.pomDepthUniform;
-    const calcPomUV = Fn(() => {
-      const baseUV = uv();
-      const viewInto = positionWorld.sub(cameraPosition).normalize();
-      const denom = max(viewInto.y.negate(), float(0.26));
-      const maxDeltaUV = vec2(
-        viewInto.x.div(denom.mul(float(PITCH_HALF_W * 2.0))),
-        viewInto.z.negate().div(denom.mul(float(PITCH_HALF_L * 2.0))),
-      ).mul(pomDepthU);
-
-      const numLayers = float(12.0);
-      const layerDepthStep = float(1.0).div(numLayers);
-      const deltaUV = maxDeltaUV.div(numLayers);
-
-      const curUV = baseUV.toVar();
-      const curLayerDepth = float(0.0).toVar();
-      const curMapDepth = float(1.0).sub(tslTexture(pitchTex.heightAoMap, curUV).r).toVar();
-
-      Loop(12, () => {
-        If(curLayerDepth.greaterThanEqual(curMapDepth), () => {
-          Break();
-        });
-        curUV.addAssign(deltaUV);
-        curLayerDepth.addAssign(layerDepthStep);
-        curMapDepth.assign(float(1.0).sub(tslTexture(pitchTex.heightAoMap, curUV).r));
-      });
-
-      // Linear interpolation refinement between hit layer and previous layer for silky-smooth bevel walls!
-      const prevUV = curUV.sub(deltaUV);
-      const afterDepth = curMapDepth.sub(curLayerDepth);
-      const beforeDepth = float(1.0)
-        .sub(tslTexture(pitchTex.heightAoMap, prevUV).r)
-        .sub(curLayerDepth.sub(layerDepthStep));
-      const weight = clamp(afterDepth.div(afterDepth.sub(beforeDepth).add(float(0.0001))), float(0.0), float(1.0));
-      return clamp(prevUV.mul(weight).add(curUV.mul(float(1.0).sub(weight))), vec2(0.001, 0.001), vec2(0.999, 0.999));
+    // 2. Tiled high-res steel deck: panel atlas + per-panel variation + grime + SDF markings + 3D bolts + decals
+    this.deck = new DeckFloor({
+      pomDepth: this.pomDepthUniform,
+      bevel: this.bevelStrengthUniform,
+      cavityAo: this.cavityAoUniform,
+      roughScale: this.floorRoughScaleUniform,
     });
-
-    const pomUV = calcPomUV();
-    const rawAO = tslTexture(pitchTex.heightAoMap, pomUV).g;
-    const cavityAO = mix(float(1.0), rawAO, this.cavityAoUniform);
-
-    const floorMat = new MeshStandardNodeMaterial();
-    floorMat.colorNode = tslTexture(pitchTex.map, pomUV).rgb.mul(cavityAO);
-    floorMat.normalNode = tslNormalMap(
-      tslTexture(pitchTex.normalMap, pomUV),
-      vec2(this.bevelStrengthUniform, this.bevelStrengthUniform),
-    );
-    floorMat.roughnessNode = clamp(
-      tslTexture(pitchTex.roughnessMap, pomUV).r.mul(this.floorRoughScaleUniform),
-      float(0.12),
-      float(0.98),
-    );
-    floorMat.metalnessNode = tslTexture(pitchTex.metalnessMap, pomUV).r;
-
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    this.group.add(floor);
+    this.group.add(this.deck.group);
 
     // Outer dark steel apron
     const apron = new THREE.Mesh(
@@ -1026,8 +969,32 @@ export class ArenaScene {
     this.pomDepthUniform.value = val;
   }
 
+  setDeckVariety(v: number): void {
+    this.deck.setVariety(v);
+  }
+
+  setDeckTintVariation(v: number): void {
+    this.deck.tintVar.value = v;
+  }
+
+  setDeckGrime(v: number): void {
+    this.deck.grime.value = v;
+  }
+
+  setDeckGrimeScale(v: number): void {
+    this.deck.grimeScale.value = v;
+  }
+
+  setDeckDecals(n: number): void {
+    this.deck.setDecalCount(n);
+  }
+
+  setDeckBolts(scale: number): void {
+    this.deck.setBoltScale(scale);
+  }
+
   setTilePadding(gapPx: number): void {
-    this.pitchTex.rebake(gapPx);
+    this.deck.rebake(gapPx);
   }
 
   setBevelStrength(val: number): void {

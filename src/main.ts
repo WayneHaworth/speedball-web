@@ -143,6 +143,12 @@ async function bootstrap(): Promise<void> {
       else if (key === 'bevel') arena.setBevelStrength(val);
       else if (key === 'ao') arena.setCavityAO(val);
       else if (key === 'rough') arena.setFloorRoughness(val);
+      else if (key === 'variety') arena.setDeckVariety(val);
+      else if (key === 'tintVar') arena.setDeckTintVariation(val);
+      else if (key === 'grime') arena.setDeckGrime(val);
+      else if (key === 'grimeScale') arena.setDeckGrimeScale(1 / val);
+      else if (key === 'decals') arena.setDeckDecals(val);
+      else if (key === 'bolts') arena.setDeckBolts(val);
     },
     onBallSpotColor: (val) => {
       if (val === 'team') arena.setBallSpotTeamAuto(true);

@@ -11,7 +11,9 @@ export interface HudCallbacks {
   onDropBall: () => void;
   onPreviewAnim: (anim: AnimKey) => void;
   onLightingChange: (
-    key: 'ambient' | 'key' | 'flood' | 'ballSpot' | 'ballCone' | 'pom' | 'tileGap' | 'bevel' | 'ao' | 'rough',
+    key:
+      | 'ambient' | 'key' | 'flood' | 'ballSpot' | 'ballCone' | 'pom' | 'tileGap' | 'bevel' | 'ao' | 'rough'
+      | 'variety' | 'tintVar' | 'grime' | 'grimeScale' | 'decals' | 'bolts',
     val: number,
   ) => void;
   onBallSpotColor: (hex: string | 'team') => void;
@@ -196,6 +198,32 @@ export class GameHUD {
           <div class="slider-head"><span>Steel Roughness</span><span id="val-rough">2.00x</span></div>
           <input type="range" id="sl-rough" min="0.45" max="2.20" step="0.05" value="2.00" />
         </div>
+
+        <div class="section-title" style="margin-top:4px;">DECK DETAIL</div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Panel Variety</span><span id="val-variety">0.70</span></div>
+          <input type="range" id="sl-variety" min="0" max="1" step="0.05" value="0.70" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Panel Tint Variation</span><span id="val-tint-var">0.50</span></div>
+          <input type="range" id="sl-tint-var" min="0" max="1" step="0.05" value="0.50" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Grime</span><span id="val-grime">0.45</span></div>
+          <input type="range" id="sl-grime" min="0" max="1" step="0.05" value="0.45" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Grime Patch Size</span><span id="val-grime-scale">8m</span></div>
+          <input type="range" id="sl-grime-scale" min="2" max="30" step="0.5" value="8" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Scuff Decals</span><span id="val-decals">24</span></div>
+          <input type="range" id="sl-decals" min="0" max="80" step="1" value="24" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Bolt Heads</span><span id="val-bolts">1.00x</span></div>
+          <input type="range" id="sl-bolts" min="0" max="1.6" step="0.05" value="1.00" />
+        </div>
       </div>
 
       <div class="banner" id="banner"></div>
@@ -321,6 +349,12 @@ export class GameHUD {
     bindSlider('#sl-bevel', '#val-bevel', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('bevel', v));
     bindSlider('#sl-ao', '#val-ao', (v) => v.toFixed(2), (v) => cb.onLightingChange('ao', v));
     bindSlider('#sl-rough', '#val-rough', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('rough', v));
+    bindSlider('#sl-variety', '#val-variety', (v) => v.toFixed(2), (v) => cb.onLightingChange('variety', v));
+    bindSlider('#sl-tint-var', '#val-tint-var', (v) => v.toFixed(2), (v) => cb.onLightingChange('tintVar', v));
+    bindSlider('#sl-grime', '#val-grime', (v) => v.toFixed(2), (v) => cb.onLightingChange('grime', v));
+    bindSlider('#sl-grime-scale', '#val-grime-scale', (v) => `${v.toFixed(1)}m`, (v) => cb.onLightingChange('grimeScale', v));
+    bindSlider('#sl-decals', '#val-decals', (v) => `${Math.round(v)}`, (v) => cb.onLightingChange('decals', v));
+    bindSlider('#sl-bolts', '#val-bolts', (v) => `${v.toFixed(2)}x`, (v) => cb.onLightingChange('bolts', v));
 
     // Debounce procedural Tile Gap re-bake slightly while dragging so dragging stays 100% buttery!
     const slGap = this.root.querySelector<HTMLInputElement>('#sl-tile-gap')!;
