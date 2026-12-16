@@ -205,7 +205,7 @@ export class HarborArena {
     this.updateScore(0, 0);
 
     this.buildSkyAndCanopyStands();
-    this.buildCrisp3DHarborSkyline();
+    this.buildPaintedHarborBackdrop();
     this.buildDiegeticGoalScoreboard();
     void this.loadBlenderWallKit();
   }
@@ -228,9 +228,10 @@ export class HarborArena {
       depthWrite: false,
     });
     const skyDome = new THREE.Mesh(new THREE.SphereGeometry(118, 48, 24), skyMat);
-    // Rotate so u = 0.5 (sunset glow + city + monorail + cranes) sits right behind the North (-Z) goal!
+    // Rotate so u = 0.5 (sunset glow) sits right behind the North (-Z) goal!
     skyDome.rotation.y = Math.PI * 0.5;
     skyDome.position.y = 4.5;
+    skyDome.renderOrder = -2;
     this.group.add(skyDome);
 
     // 2. Shimmering dusk bay water plane stretching out beyond the harbor pier
@@ -286,7 +287,7 @@ export class HarborArena {
 
     for (const side of [-1, 1]) {
       const standGroup = new THREE.Group();
-      const baseX = side * (PITCH_HALF_W + 1.8);
+      const baseX = side * (PITCH_HALF_W + 2.35);
       standGroup.position.set(baseX, 0, 0);
 
       // Low retaining wall + raked stylized bleachers
@@ -344,115 +345,48 @@ export class HarborArena {
   }
 
   /**
-   * Builds crisp real 3D stylized Sunset Harbor skyline silhouettes across the North bay:
-   * skyscrapers with warm lit window bands, elevated monorail bridge with illuminated train,
-   * and silhouetted harbor cranes — razor-sharp at 4K with genuine 3D parallax!
+   * Curved wide panoramic Sunset Harbor waterfront backdrop (painterly 16:9 vista wrapped cleanly
+   * along a sweeping 115-degree arc behind the North bay — razor-sharp at native res, zero blocky boxes!).
    */
-  private buildCrisp3DHarborSkyline(): void {
-    const skyGroup = new THREE.Group();
-    this.group.add(skyGroup);
+  private buildPaintedHarborBackdrop(): void {
+    const texLoader = new THREE.TextureLoader();
+    const skyTex = texLoader.load(`${ASSET_BASE}assets/textures/harbor_skyline.jpg`);
+    skyTex.colorSpace = THREE.SRGBColorSpace;
+    skyTex.anisotropy = 8;
 
-    const rng = makeRng(9944);
-    const towerNearMat = new THREE.MeshBasicMaterial({ color: 0x2b3963, fog: true });
-    const towerFarMat = new THREE.MeshBasicMaterial({ color: 0x454e7c, fog: true });
-    const winGoldMat = new THREE.MeshBasicMaterial({ color: 0xffd788, fog: false });
-    const winCyanMat = new THREE.MeshBasicMaterial({ color: 0x8ce2ff, fog: false });
-    const bridgeMat = new THREE.MeshBasicMaterial({ color: 0x354472, fog: true });
-    const trainMat = new THREE.MeshBasicMaterial({ color: 0xe6f2ff, fog: false });
-
-    // 1. Stylized futuristic skyline towers across the North harbor (Z = -68 .. -94)
-    const towerSpecs: { x: number; z: number; w: number; d: number; h: number; near: boolean; spire?: boolean }[] = [
-      // Left cluster
-      { x: -58, z: -76, w: 7.5, d: 7, h: 28, near: true, spire: true },
-      { x: -49, z: -82, w: 9.0, d: 8, h: 19, near: false },
-      { x: -39, z: -78, w: 6.5, d: 6, h: 22, near: true },
-      { x: -29, z: -88, w: 10.0, d: 8, h: 14, near: false },
-      // Center-back low harbor cluster (keeps sunset golden core open!)
-      { x: -16, z: -90, w: 8.5, d: 7, h: 12, near: false },
-      { x: -4, z: -92, w: 7.0, d: 6, h: 15, near: false },
-      { x: 7, z: -88, w: 8.0, d: 7, h: 17, near: false },
-      // Right iconic tall downtown skyline cluster (matches Image 2!)
-      { x: 18, z: -80, w: 7.5, d: 7, h: 23, near: true },
-      { x: 27, z: -76, w: 8.5, d: 8, h: 32, near: true, spire: true },
-      { x: 37, z: -82, w: 7.0, d: 7, h: 26, near: false },
-      { x: 47, z: -75, w: 9.0, d: 8, h: 38, near: true, spire: true },
-      { x: 58, z: -80, w: 8.0, d: 7, h: 24, near: true },
-      { x: 69, z: -84, w: 9.5, d: 8, h: 18, near: false },
-    ];
-
-    for (const t of towerSpecs) {
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(t.w, t.h, t.d),
-        t.near ? towerNearMat : towerFarMat,
-      );
-      m.position.set(t.x, t.h * 0.5 - 2.0, t.z);
-      skyGroup.add(m);
-
-      if (t.spire) {
-        const crown = new THREE.Mesh(
-          new THREE.BoxGeometry(t.w * 0.56, 4.5, t.d * 0.56),
-          t.near ? towerNearMat : towerFarMat,
-        );
-        crown.position.set(t.x, t.h + 0.2, t.z);
-        skyGroup.add(crown);
-        const ant = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.5, 0.45), towerNearMat);
-        ant.position.set(t.x, t.h + 5.8, t.z);
-        skyGroup.add(ant);
-      }
-
-      // Crisp warm lit window ribbons on foreground skyscrapers
-      if (t.near) {
-        for (let wy = 4.0; wy < t.h - 3.5; wy += 2.6) {
-          if (rng() < 0.42) continue;
-          const ww = t.w * (0.32 + rng() * 0.45);
-          const win = new THREE.Mesh(
-            new THREE.PlaneGeometry(ww, 0.72),
-            rng() > 0.2 ? winGoldMat : winCyanMat,
-          );
-          win.position.set(t.x + (rng() - 0.5) * (t.w - ww) * 0.7, wy - 2.0, t.z + t.d * 0.5 + 0.08);
-          skyGroup.add(win);
-        }
-      }
+    // Gentle curved panoramic cyclorama cylinder spanning behind the North horizon (radius 92m, arc 118 deg)
+    const radius = 92;
+    const arcSpan = (118 * Math.PI) / 180;
+    const cylHeight = 66;
+    // CylinderGeometry theta=0 is +Z; center at PI (-Z, straight behind North goal!)
+    const cylGeo = new THREE.CylinderGeometry(
+      radius,
+      radius,
+      cylHeight,
+      48,
+      1,
+      true,
+      Math.PI - arcSpan * 0.5,
+      arcSpan,
+    );
+    // Flip UVs horizontally on BackSide so the image reads left-to-right (monorail left, skyline/cranes right!)
+    const uvAttr = cylGeo.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < uvAttr.count; i++) {
+      uvAttr.setX(i, 1 - uvAttr.getX(i));
     }
+    uvAttr.needsUpdate = true;
 
-    // 2. Elevated Harbor Monorail Bridge + Sleek Illuminated Train spanning across the left-center bay!
-    const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(72, 1.1, 2.2), bridgeMat);
-    bridgeDeck.position.set(-22, 6.8, -62);
-    bridgeDeck.rotation.y = -0.14;
-    skyGroup.add(bridgeDeck);
-
-    for (let i = -3; i <= 3; i++) {
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(1.4, 9.5, 1.8), bridgeMat);
-      pier.position.set(-22 + i * 10.5, 2.0, -62 + i * 1.45);
-      skyGroup.add(pier);
-    }
-
-    // Illuminated sleek futuristic monorail train gliding along the bridge
-    const train = new THREE.Mesh(new THREE.BoxGeometry(14.5, 1.35, 1.4), trainMat);
-    train.position.set(-26, 8.0, -61.4);
-    train.rotation.y = -0.14;
-    skyGroup.add(train);
-    const trainStripe = new THREE.Mesh(new THREE.BoxGeometry(14.6, 0.35, 1.46), winCyanMat);
-    trainStripe.position.set(-26, 8.05, -61.4);
-    trainStripe.rotation.y = -0.14;
-    skyGroup.add(trainStripe);
-
-    // 3. Three Silhouetted Harbor Gantry Cranes on the right waterfront (Image 2 signature!)
-    for (const cx of [22, 31, 40]) {
-      const crane = new THREE.Group();
-      crane.position.set(cx, -1.6, -58);
-      for (const lx of [-1.4, 1.4]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.45, 10.5, 0.45), bridgeMat);
-        leg.position.set(lx, 5.2, 0);
-        leg.rotation.z = -Math.sign(lx) * 0.09;
-        crane.add(leg);
-      }
-      const boom = new THREE.Mesh(new THREE.BoxGeometry(11.5, 0.65, 0.55), bridgeMat);
-      boom.position.set(0.8, 10.4, 0);
-      boom.rotation.z = 0.22;
-      crane.add(boom);
-      skyGroup.add(crane);
-    }
+    const cylMat = new THREE.MeshBasicMaterial({
+      map: skyTex,
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+    });
+    const backdrop = new THREE.Mesh(cylGeo, cylMat);
+    // Position so the painted horizon (monorail bridge, skyline & cranes) sits cleanly behind the North goal!
+    backdrop.position.set(0, 12.0, -4.0);
+    backdrop.renderOrder = -1;
+    this.group.add(backdrop);
   }
 
   private buildDiegeticGoalScoreboard(): void {

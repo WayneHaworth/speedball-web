@@ -1,21 +1,18 @@
 """
-Blender 5.1 Headless Modular Sculpting Script — Speedball 2 Sunset Harbor Wall & Goal Kit.
-Generates millimeter-accurate, beveled stylized 3D GLBs matching Image 3 (Bottom Kit) & Image 2:
-  1. public/assets/models/wall_harbor_straight.glb  (4.50m wide x 0.58m deep x 2.25m high, 2 bays)
-  2. public/assets/models/wall_harbor_corner.glb    (2.25m x 2.25m 90-deg corner L-piece, 2 bays)
-  3. public/assets/models/goal_harbor.glb           (6.80m mouth x 3.20m high x 2.80m deep stylized arch)
-  4. assets_src/harbor_wall_kit.blend               (editable Blender source file!)
-
-Coordinate convention in Blender (Z-up) -> exported glTF (Y-up via export_yup=True):
-  - Straight wall: centered X in [-2.25, +2.25], pitch-facing front at Y = 0, extends outward to Y = -0.58
-    (after glTF Y-up export: X in [-2.25, +2.25], Y = height [0..2.25], pitch-facing front at Z = 0, outward +Z = 0.58)
+Blender 5.1 Headless Modular Sculpting Script — Speedball 2 Sunset Harbor Sculpted Parapet Wall & Goal Kit.
+Matches the chunky, outward-extruding sculpted profile of the Sunset Harbor concept art:
+  - Broad 1.15m-deep beveled pearl-white parapet deck with outward flare (reads HUGE from overhead broadcast!)
+  - Sloped cobalt-navy armored lower fairing + recessed bottom coral-red LED channel
+  - Deeply carved beveled horizontal intake slot
+  - Sculpted wrapping navy clamp ribs hugging the front face AND sweeping across the wide top ledge
+  - Sleek 18-degree outward-angled translucent cyan energy glass rising from the outer rim with bright cyan edge glow!
 """
 
 import math
 import os
 import bpy
 import bmesh
-from mathutils import Vector, Matrix
+from mathutils import Vector
 
 PROJECT_ROOT = r"C:\Users\wayne\projects\personal\speedball-web"
 OUT_MODELS = os.path.join(PROJECT_ROOT, "public", "assets", "models")
@@ -47,30 +44,45 @@ def make_mat(name, base_color, metallic=0.0, roughness=0.5, emission=None, emiss
 
 def create_materials():
     return {
-        "plinth": make_mat("HarborPlinth", (0.08, 0.10, 0.14), metallic=0.55, roughness=0.55),
-        "navy": make_mat("HarborNavy", (0.10, 0.21, 0.39), metallic=0.35, roughness=0.42),
-        "white": make_mat("HarborWhite", (0.76, 0.79, 0.85), metallic=0.08, roughness=0.44),
-        "slot_dark": make_mat("HarborSlotDark", (0.04, 0.05, 0.08), metallic=0.45, roughness=0.68),
-        "bolt": make_mat("HarborBoltSilver", (0.68, 0.74, 0.82), metallic=0.88, roughness=0.26),
+        "plinth": make_mat("HarborPlinth", (0.07, 0.09, 0.13), metallic=0.55, roughness=0.55),
+        "navy": make_mat("HarborNavy", (0.09, 0.21, 0.42), metallic=0.38, roughness=0.40),
+        "white": make_mat("HarborWhite", (0.82, 0.84, 0.89), metallic=0.06, roughness=0.40),
+        "white_shadow": make_mat("HarborWhiteTrim", (0.64, 0.68, 0.76), metallic=0.14, roughness=0.46),
+        "slot_dark": make_mat("HarborSlotDark", (0.03, 0.04, 0.07), metallic=0.45, roughness=0.68),
+        "bolt": make_mat("HarborBoltSilver", (0.72, 0.78, 0.86), metallic=0.88, roughness=0.24),
         "red_led": make_mat("HarborRedLED", (1.0, 0.16, 0.22), metallic=0.0, roughness=0.2,
-                            emission=(1.0, 0.20, 0.28), emission_strength=2.6),
-        "glass": make_mat("HarborCyanGlass", (0.32, 0.78, 0.98), metallic=0.12, roughness=0.08,
-                          emission=(0.14, 0.55, 0.85), emission_strength=0.45, alpha=0.24),
-        "glass_rim": make_mat("HarborGlassRim", (0.48, 0.92, 1.0), metallic=0.0, roughness=0.15,
-                              emission=(0.45, 0.92, 1.0), emission_strength=2.4),
+                            emission=(1.0, 0.20, 0.28), emission_strength=2.8),
+        "glass": make_mat("HarborCyanGlass", (0.30, 0.80, 1.0), metallic=0.14, roughness=0.06,
+                          emission=(0.14, 0.58, 0.90), emission_strength=0.48, alpha=0.20),
+        "glass_rim": make_mat("HarborGlassRim", (0.52, 0.95, 1.0), metallic=0.0, roughness=0.12,
+                              emission=(0.50, 0.95, 1.0), emission_strength=2.8),
         "shutter_red": make_mat("HarborGoalBack", (0.28, 0.05, 0.08), metallic=0.35, roughness=0.55),
-        "banner_red": make_mat("HarborBanner", (0.72, 0.12, 0.16), metallic=0.05, roughness=0.62),
+        "banner_red": make_mat("HarborBanner", (0.74, 0.12, 0.17), metallic=0.05, roughness=0.60),
     }
 
 
-def add_beveled_box(collection, name, size, location, mat, bevel_width=0.028, segments=3, rot_z=0.0):
+def add_extruded_profile_along_x(col, name, length_x, profile_yz, location, rot_z, mat, bevel_width=0.035, segments=3):
+    """
+    Creates a rich sculpted 3D parapet beam by extruding a closed 2D cross-section (Y, Z)
+    along local X in [-length_x/2, +length_x/2] with smooth bevels!
+    Convention: pitch interior is +Y (Y=0 is pitch edge), outward behind wall is -Y!
+    """
     mesh = bpy.data.meshes.new(name + "_Mesh")
     obj = bpy.data.objects.new(name, mesh)
-    collection.objects.link(obj)
+    col.objects.link(obj)
 
     bm = bmesh.new()
-    bmesh.ops.create_cube(bm, size=1.0)
-    bmesh.ops.scale(bm, vec=Vector(size), verts=bm.verts)
+    hx = length_x * 0.5
+    left_verts = [bm.verts.new((-hx, py, pz)) for (py, pz) in profile_yz]
+    right_verts = [bm.verts.new((hx, py, pz)) for (py, pz) in profile_yz]
+    bm.faces.new(list(reversed(left_verts)))
+    bm.faces.new(right_verts)
+    n = len(profile_yz)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new([left_verts[i], right_verts[i], right_verts[j], left_verts[j]])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+
     if bevel_width > 0:
         bmesh.ops.bevel(
             bm,
@@ -93,7 +105,37 @@ def add_beveled_box(collection, name, size, location, mat, bevel_width=0.028, se
     return obj
 
 
-def add_bolt(collection, name, location, axis, mat, radius=0.032, depth=0.026):
+def add_beveled_box(collection, name, size, location, mat, bevel_width=0.028, segments=3, rot_euler=(0.0, 0.0, 0.0)):
+    mesh = bpy.data.meshes.new(name + "_Mesh")
+    obj = bpy.data.objects.new(name, mesh)
+    collection.objects.link(obj)
+
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    bmesh.ops.scale(bm, vec=Vector(size), verts=bm.verts)
+    if bevel_width > 0:
+        bmesh.ops.bevel(
+            bm,
+            geom=list(bm.edges),
+            offset=bevel_width,
+            offset_type="OFFSET",
+            segments=segments,
+            profile=0.5,
+            affect="EDGES",
+            clamp_overlap=True,
+        )
+    bm.to_mesh(mesh)
+    bm.free()
+
+    obj.location = Vector(location)
+    obj.rotation_euler = rot_euler
+    obj.data.materials.append(mat)
+    for poly in obj.data.polygons:
+        poly.use_smooth = True
+    return obj
+
+
+def add_bolt(collection, name, location, rot_euler, mat, radius=0.036, depth=0.028):
     mesh = bpy.data.meshes.new(name + "_Mesh")
     obj = bpy.data.objects.new(name, mesh)
     collection.objects.link(obj)
@@ -105,35 +147,28 @@ def add_bolt(collection, name, location, axis, mat, radius=0.032, depth=0.026):
         cap_tris=False,
         segments=8,
         radius1=radius,
-        radius2=radius * 0.82,
+        radius2=radius * 0.80,
         depth=depth,
     )
     bm.to_mesh(mesh)
     bm.free()
 
     obj.location = Vector(location)
-    if axis == "Y+":
-        obj.rotation_euler = (-math.pi * 0.5, 0.0, 0.0)
-    elif axis == "Y-":
-        obj.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
-    elif axis == "X+":
-        obj.rotation_euler = (0.0, math.pi * 0.5, 0.0)
-    elif axis == "X-":
-        obj.rotation_euler = (0.0, -math.pi * 0.5, 0.0)
-    elif axis == "Z+":
-        obj.rotation_euler = (0.0, 0.0, 0.0)
+    obj.rotation_euler = rot_euler
     obj.data.materials.append(mat)
     for poly in obj.data.polygons:
         poly.use_smooth = True
     return obj
 
 
-def add_chamfered_glass_pane(collection, name, width, height, thickness, chamfer, location, rot_z, mats):
-    """Creates a bevel-cut top-corner translucent cyan glass sheet + bright glowing edge rim tube!"""
+def add_angled_cyan_glass(col, name, width, height, flare_angle_rad, location, rot_z, mats):
+    """
+    Sleek outward-flared (18-deg lean away from pitch!) translucent cyan energy glass pane
+    with chamfered top corners & glowing cyan edge trim — matching Sunset Harbor's sweeping glass!
+    """
     hw = width * 0.5
-    ch = min(chamfer, hw * 0.45, height * 0.45)
-
-    # 1. Translucent glass sheet polygon (XZ plane, extruded along Y by thickness)
+    ch = 0.24
+    thickness = 0.045
     pts_2d = [
         (-hw, 0.0),
         (hw, 0.0),
@@ -145,17 +180,20 @@ def add_chamfered_glass_pane(collection, name, width, height, thickness, chamfer
 
     mesh = bpy.data.meshes.new(name + "_GlassMesh")
     obj = bpy.data.objects.new(name + "_Glass", mesh)
-    collection.objects.link(obj)
+    col.objects.link(obj)
 
     bm = bmesh.new()
-    front_verts = [bm.verts.new((x, thickness * 0.5, z)) for (x, z) in pts_2d]
-    back_verts = [bm.verts.new((x, -thickness * 0.5, z)) for (x, z) in pts_2d]
-    bm.faces.new(front_verts)
-    bm.faces.new(list(reversed(back_verts)))
+    # Apply outward lean: as local Z rises, Y shifts toward -Y (outward away from pitch!)
+    sin_a = math.sin(flare_angle_rad)
+    cos_a = math.cos(flare_angle_rad)
+    fv = [bm.verts.new((x, -z * sin_a + thickness * 0.5 * cos_a, z * cos_a + thickness * 0.5 * sin_a)) for (x, z) in pts_2d]
+    bv = [bm.verts.new((x, -z * sin_a - thickness * 0.5 * cos_a, z * cos_a - thickness * 0.5 * sin_a)) for (x, z) in pts_2d]
+    bm.faces.new(fv)
+    bm.faces.new(list(reversed(bv)))
     n = len(pts_2d)
     for i in range(n):
         j = (i + 1) % n
-        bm.faces.new([front_verts[i], front_verts[j], back_verts[j], back_verts[i]])
+        bm.faces.new([fv[i], fv[j], bv[j], bv[i]])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.to_mesh(mesh)
     bm.free()
@@ -164,133 +202,168 @@ def add_chamfered_glass_pane(collection, name, width, height, thickness, chamfer
     obj.rotation_euler = (0.0, 0.0, rot_z)
     obj.data.materials.append(mats["glass"])
 
-    # 2. Bright glowing cyan edge rim along sides, chamfers, and top (iconic Image 3 bottom kit detail!)
-    rim_pts = [
-        Vector((-hw, 0.0, 0.02)),
-        Vector((-hw, 0.0, height - ch)),
-        Vector((-hw + ch, 0.0, height)),
-        Vector((hw - ch, 0.0, height)),
-        Vector((hw, 0.0, height - ch)),
-        Vector((hw, 0.0, 0.02)),
+    # Glowing cyan top + chamfered edge trim following the exact outward flare!
+    rim_2d = [
+        (-hw, 0.02),
+        (-hw, height - ch),
+        (-hw + ch, height),
+        (hw - ch, height),
+        (hw, height - ch),
+        (hw, 0.02),
     ]
     curve_data = bpy.data.curves.new(name + "_RimCurve", type="CURVE")
     curve_data.dimensions = "3D"
-    curve_data.bevel_depth = 0.018
+    curve_data.bevel_depth = 0.022
     curve_data.bevel_resolution = 2
-    spline = curve_data.splines.new("POLY")
-    spline.points.add(len(rim_pts) - 1)
-    for idx, p in enumerate(rim_pts):
-        spline.points[idx].co = (p.x, p.y, p.z, 1.0)
-    rim_obj = bpy.data.objects.new(name + "_Rim", curve_data)
-    collection.objects.link(rim_obj)
+    sp = curve_data.splines.new("POLY")
+    sp.points.add(len(rim_2d) - 1)
+    for idx, (x, z) in enumerate(rim_2d):
+        sp.points[idx].co = (x, -z * sin_a, z * cos_a, 1.0)
+    tmp_obj = bpy.data.objects.new(name + "_RimTmp", curve_data)
+    col.objects.link(tmp_obj)
+    deps = bpy.context.evaluated_depsgraph_get()
+    rim_mesh = bpy.data.meshes.new_from_object(tmp_obj.evaluated_get(deps))
+    rim_obj = bpy.data.objects.new(name + "_RimMesh", rim_mesh)
+    col.objects.link(rim_obj)
     rim_obj.location = Vector(location)
     rim_obj.rotation_euler = (0.0, 0.0, rot_z)
+    rim_obj.data.materials.clear()
     rim_obj.data.materials.append(mats["glass_rim"])
-
-    # Convert curve to mesh so glTF exports cleanly with guaranteed normals
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    eval_obj = rim_obj.evaluated_get(depsgraph)
-    rim_mesh = bpy.data.meshes.new_from_object(eval_obj)
-    rim_mesh_obj = bpy.data.objects.new(name + "_RimMesh", rim_mesh)
-    collection.objects.link(rim_mesh_obj)
-    rim_mesh_obj.location = Vector(location)
-    rim_mesh_obj.rotation_euler = (0.0, 0.0, rot_z)
-    rim_mesh_obj.data.materials.clear()
-    rim_mesh_obj.data.materials.append(mats["glass_rim"])
-    bpy.data.objects.remove(rim_obj, do_unlink=True)
+    bpy.data.objects.remove(tmp_obj, do_unlink=True)
     bpy.data.curves.remove(curve_data)
 
 
-def add_bay_unit(col, prefix, bay_w, center_x, front_y, rot_z, mats):
-    """Builds one stylized Image-3 Bottom Kit bay (white dasher with carved pill slot + navy base + red LED + chamfered glass)."""
-    # Transform helper around (center_x, front_y) rotated by rot_z
+def add_sculpted_bay(col, prefix, bay_w, cx, fy, rot_z, mats):
+    """
+    Sculpts one wide 4.5m outward-extruding futuristic stadium parapet bay:
+    - Recessed dark kick plinth + glowing red bottom strip
+    - Inward-sloped dark-navy armored lower bumper
+    - Thick outward-flared pearl-white upper parapet with BROAD 1.15m top ledge!
+    - Carved pill intake slot + outward-angled glowing cyan energy glass on the back rim!
+    """
+    c = math.cos(rot_z)
+    s = math.sin(rot_z)
+
     def xform(lx, ly, lz):
-        c = math.cos(rot_z)
-        s = math.sin(rot_z)
-        wx = center_x + lx * c - ly * s
-        wy = front_y + lx * s + ly * c
-        return (wx, wy, lz)
+        return (cx + lx * c - ly * s, fy + lx * s + ly * c, lz)
 
-    depth = 0.56
-    # 1. Dark recessed base plinth (z: 0.00 -> 0.14)
-    add_beveled_box(col, f"{prefix}_Plinth", (bay_w, depth - 0.04, 0.14), xform(0, -depth * 0.5, 0.07),
-                    mats["plinth"], bevel_width=0.015, segments=2, rot_z=rot_z)
+    # 1. Dark recessed base plinth (Y: -0.02 .. -1.10, Z: 0 .. 0.16)
+    add_extruded_profile_along_x(
+        col, f"{prefix}_Plinth", bay_w,
+        [(-0.04, 0.0), (-1.12, 0.0), (-1.12, 0.16), (-0.04, 0.16)],
+        xform(0, 0, 0), rot_z, mats["plinth"], bevel_width=0.018, segments=2,
+    )
 
-    # 2. Glowing red recessed bottom LED strip on pitch-facing side (z: 0.08 -> 0.135)
-    add_beveled_box(col, f"{prefix}_RedLED", (bay_w - 0.06, 0.04, 0.055), xform(0, -0.025, 0.105),
-                    mats["red_led"], bevel_width=0.008, segments=1, rot_z=rot_z)
+    # 2. Recessed glowing coral-red bottom LED accent bar (tucked right above floor!)
+    add_beveled_box(
+        col, f"{prefix}_RedLED", (bay_w - 0.14, 0.06, 0.065),
+        xform(0, -0.03, 0.11), mats["red_led"], bevel_width=0.01, segments=1, rot_euler=(0, 0, rot_z),
+    )
 
-    # 3. Deep cobalt-navy lower armored bumper band (z: 0.14 -> 0.44)
-    add_beveled_box(col, f"{prefix}_NavyLower", (bay_w - 0.02, depth, 0.30), xform(0, -depth * 0.5, 0.29),
-                    mats["navy"], bevel_width=0.026, segments=3, rot_z=rot_z)
+    # 3. Sloped cobalt-navy lower armored fairing (flares outward as it rises: Y 0.0 -> -0.10!)
+    navy_profile = [
+        (0.02, 0.15),
+        (-1.14, 0.15),
+        (-1.14, 0.50),
+        (-0.10, 0.50),
+        (0.02, 0.22),
+    ]
+    add_extruded_profile_along_x(
+        col, f"{prefix}_NavyBase", bay_w - 0.02, navy_profile,
+        xform(0, 0, 0), rot_z, mats["navy"], bevel_width=0.030, segments=3,
+    )
 
-    # 4. Chunky satin pearl-white main dasher block (z: 0.44 -> 1.12)
-    add_beveled_box(col, f"{prefix}_WhiteMain", (bay_w - 0.02, depth, 0.68), xform(0, -depth * 0.5, 0.78),
-                    mats["white"], bevel_width=0.055, segments=4, rot_z=rot_z)
+    # 4. HERO SCULPTED PEARL-WHITE OUTWARD-EXTRUDING PARAPET BLOCK!
+    # Notice the sculpted bevelled overhang + BROAD 1.15m top shelf visible from overhead camera!
+    white_profile = [
+        (-0.08, 0.48),  # meets top of navy fairing
+        (-1.16, 0.48),  # deep back wall
+        (-1.16, 1.38),  # raised outer glass-seat lip
+        (-0.82, 1.38),  # outer shelf plateau
+        (-0.26, 1.30),  # broad sloped top parapet table ledge!
+        (0.00, 1.12),   # crisp chamfered front shoulder catching warm dusk light!
+        (0.04, 0.68),   # bold proud front bumper cheek
+    ]
+    add_extruded_profile_along_x(
+        col, f"{prefix}_WhiteParapet", bay_w - 0.02, white_profile,
+        xform(0, 0, 0), rot_z, mats["white"], bevel_width=0.048, segments=4,
+    )
 
-    # 5. Recessed horizontal pill slot carved into front face of white block (long sleek Image 2/3 proportions!)
-    slot_w = min(2.15, bay_w * 0.48)
-    add_beveled_box(col, f"{prefix}_SlotFrame", (slot_w + 0.08, 0.08, 0.19), xform(0, -0.015, 0.77),
-                    mats["plinth"], bevel_width=0.036, segments=3, rot_z=rot_z)
-    add_beveled_box(col, f"{prefix}_SlotCore", (slot_w, 0.06, 0.13), xform(0, 0.005, 0.77),
-                    mats["slot_dark"], bevel_width=0.026, segments=2, rot_z=rot_z)
+    # 5. Deeply recessed beveled horizontal slot on the sloped white front face
+    slot_w = min(2.05, bay_w * 0.46)
+    add_beveled_box(
+        col, f"{prefix}_SlotRim", (slot_w + 0.10, 0.12, 0.20),
+        xform(0, 0.00, 0.86), mats["plinth"], bevel_width=0.036, segments=3, rot_euler=(0.14, 0, rot_z),
+    )
+    add_beveled_box(
+        col, f"{prefix}_SlotCore", (slot_w, 0.08, 0.13),
+        xform(0, 0.025, 0.86), mats["slot_dark"], bevel_width=0.024, segments=2, rot_euler=(0.14, 0, rot_z),
+    )
 
-    # 6. Top navy glass-clamp collar rail (z: 1.09 -> 1.18)
-    add_beveled_box(col, f"{prefix}_GlassClamp", (bay_w - 0.24, 0.16, 0.10), xform(0, -depth * 0.42, 1.13),
-                    mats["navy"], bevel_width=0.020, segments=2, rot_z=rot_z)
+    # 6. Dark recessed shadow channel along the top shelf where the angled glass emerges
+    add_beveled_box(
+        col, f"{prefix}_GlassChannel", (bay_w - 0.28, 0.16, 0.10),
+        xform(0, -0.84, 1.38), mats["navy"], bevel_width=0.02, segments=2, rot_euler=(0, 0, rot_z),
+    )
 
-    # 7. Wide bevel-cut glowing cyan glass pane rising out of the clamp (z: 1.14 -> 2.18)
-    add_chamfered_glass_pane(
-        col,
-        f"{prefix}_Pane",
+    # 7. Sleek 18-DEGREE OUTWARD-FLARED glowing cyan glass rising from the outer back rim!
+    add_angled_cyan_glass(
+        col, f"{prefix}_Glass",
         width=bay_w - 0.34,
-        height=1.02,
-        thickness=0.045,
-        chamfer=0.28,
-        location=xform(0, -depth * 0.42, 1.14),
+        height=1.18,
+        flare_angle_rad=math.radians(18.0),
+        location=xform(0, -0.86, 1.38),
         rot_z=rot_z,
         mats=mats,
     )
 
 
-def add_stanchion_pillar(col, prefix, x, y, rot_z, mats, width=0.34, depth=0.66):
-    """Chunky bolted cobalt-navy vertical stanchion pillar wrapping over the white dasher block."""
+def add_wrapping_clamp_rib(col, prefix, x, y, rot_z, mats, width=0.38):
+    """
+    Sculpted deep cobalt-navy structural clamp rib wrapping cleanly up the front bumper,
+    sweeping all the way across the broad 1.15m white parapet shelf, and flaring up to grip the glass!
+    """
+    rib_profile = [
+        (0.11, 0.06),   # proud front foot
+        (-1.22, 0.06),  # rear base
+        (-1.24, 1.56),  # tall outer glass clamp crest
+        (-0.80, 1.56),  # glass saddle top
+        (-0.22, 1.44),  # sweeping bevel across top white ledge!
+        (0.08, 1.20),   # bold front shoulder
+        (0.12, 0.66),   # muscular front cheek
+    ]
+    add_extruded_profile_along_x(
+        col, f"{prefix}_Rib", width, rib_profile,
+        (x, y, 0.0), rot_z, mats["navy"], bevel_width=0.042, segments=3,
+    )
+
+    # 4 crisp brushed-silver bolts: 2 on front cheek + 2 on broad top shelf!
     c = math.cos(rot_z)
     s = math.sin(rot_z)
 
     def xform(lx, ly, lz):
         return (x + lx * c - ly * s, y + lx * s + ly * c, lz)
 
-    # Main chunky navy pillar body (z: 0.06 -> 1.24)
-    add_beveled_box(col, f"{prefix}_Pillar", (width, depth, 1.18), xform(0, -0.28, 0.65),
-                    mats["navy"], bevel_width=0.045, segments=3, rot_z=rot_z)
-    # Dark foot pad
-    add_beveled_box(col, f"{prefix}_Foot", (width + 0.04, depth + 0.04, 0.12), xform(0, -0.28, 0.06),
-                    mats["plinth"], bevel_width=0.020, segments=2, rot_z=rot_z)
-    # Raised top glass-bracket saddle
-    add_beveled_box(col, f"{prefix}_Cap", (width * 0.86, 0.34, 0.14), xform(0, -0.24, 1.24),
-                    mats["navy"], bevel_width=0.028, segments=2, rot_z=rot_z)
-
-    # 3 silver hex/round bolts down the pitch-facing front face + 1 bolt on top!
-    front_offset = 0.055
-    for idx, bz in enumerate([0.30, 0.66, 1.02]):
-        bx, by, _ = xform(0, front_offset, bz)
-        b = add_bolt(col, f"{prefix}_BoltF{idx}", (bx, by, bz), "Y+", mats["bolt"])
-        b.rotation_euler = (-math.pi * 0.5, 0.0, rot_z)
-    tx, ty, tz = xform(0, -0.24, 1.32)
-    add_bolt(col, f"{prefix}_BoltTop", (tx, ty, tz), "Z+", mats["bolt"], radius=0.036, depth=0.024)
+    for idx, (by, bz, pitch) in enumerate([
+        (0.115, 0.36, -math.pi * 0.5),
+        (0.115, 0.92, -math.pi * 0.5 + 0.14),
+        (-0.36, 1.47, 0.18),
+        (-0.74, 1.54, 0.05),
+    ]):
+        bx, by_w, bz_w = xform(0.0, by, bz)
+        add_bolt(col, f"{prefix}_Bolt{idx}", (bx, by_w, bz_w), (pitch, 0.0, rot_z), mats["bolt"])
 
 
 def build_straight_module(mats):
     col = bpy.data.collections.new("WallStraight")
     bpy.context.scene.collection.children.link(col)
 
-    # Exact 4.50m single LONG wide bay (2x wider than before, snapping 1:1 to 1 steel deck plate!)
-    add_bay_unit(col, "WideBay", 4.50, 0.0, 0.0, 0.0, mats)
+    # Exact 4.50m single long sculpted outward-extruding parapet bay
+    add_sculpted_bay(col, "WideBay", 4.50, 0.0, 0.0, 0.0, mats)
 
-    # Half-pillars at each end so adjacent 4.50m modules join into crisp single bolted navy stanchions!
-    add_stanchion_pillar(col, "EndPillarL", -2.14, 0.0, 0.0, mats, width=0.22, depth=0.66)
-    add_stanchion_pillar(col, "EndPillarR", 2.14, 0.0, 0.0, mats, width=0.22, depth=0.66)
+    # Wrapping bolted navy clamp ribs at both joints
+    add_wrapping_clamp_rib(col, "ClampL", -2.14, 0.0, 0.0, mats, width=0.26)
+    add_wrapping_clamp_rib(col, "ClampR", 2.14, 0.0, 0.0, mats, width=0.26)
     return col
 
 
@@ -298,44 +371,45 @@ def build_corner_module(mats):
     col = bpy.data.collections.new("WallCorner")
     bpy.context.scene.collection.children.link(col)
 
-    # 90-degree inner L-corner with full 4.50m wide bay along EACH leg!
-    add_bay_unit(col, "CornerLegA", 4.50, 2.25, 0.0, 0.0, mats)
-    add_bay_unit(col, "CornerLegB", 4.50, 0.0, 2.25, -math.pi * 0.5, mats)
+    # Exact 90-deg sculpted L-corner with full 4.50m parapet leg each way + thick corner turret clamp!
+    add_sculpted_bay(col, "CornerLegA", 4.50, 2.25, 0.0, 0.0, mats)
+    add_sculpted_bay(col, "CornerLegB", 4.50, 0.0, 2.25, -math.pi * 0.5, mats)
 
-    # Chunky 45-degree corner anchor navy stanchion joining both long legs cleanly!
-    add_stanchion_pillar(col, "CornerPillar", 0.0, 0.0, -math.pi * 0.25, mats, width=0.48, depth=0.72)
-    add_stanchion_pillar(col, "CornerEndA", 4.39, 0.0, 0.0, mats, width=0.22, depth=0.66)
-    add_stanchion_pillar(col, "CornerEndB", 0.0, 4.39, -math.pi * 0.5, mats, width=0.22, depth=0.66)
+    # Thick corner miter fill block so the broad 1.15m outer shelf has ZERO notch gap at the outer corner!
+    add_beveled_box(col, "CornerOuterFillWhite", (1.22, 1.22, 0.92), (-0.58, -0.58, 0.92),
+                    mats["white"], bevel_width=0.05, segments=3)
+    add_beveled_box(col, "CornerOuterFillNavy", (1.24, 1.24, 0.48), (-0.58, -0.58, 0.24),
+                    mats["navy"], bevel_width=0.04, segments=3)
+
+    add_wrapping_clamp_rib(col, "CornerClamp", 0.0, 0.0, -math.pi * 0.25, mats, width=0.52)
+    add_wrapping_clamp_rib(col, "CornerEndA", 4.39, 0.0, 0.0, mats, width=0.26)
+    add_wrapping_clamp_rib(col, "CornerEndB", 0.0, 4.39, -math.pi * 0.5, mats, width=0.26)
     return col
 
 
 def build_goal_arch_module(mats):
-    """Sculpts Image 2's chunky rounded pearl-white Sunset Harbor Goal Arch + recessed crimson shutter + banners!"""
+    """Chunky rounded pearl-white Sunset Harbor Goal Arch + recessed crimson shutter + hanging banners!"""
     col = bpy.data.collections.new("GoalHarbor")
     bpy.context.scene.collection.children.link(col)
 
-    gw = 3.40  # exact GOAL_HALF_W
-    gh = 3.20  # exact GOAL_HEIGHT
-    gd = 2.80  # exact GOAL_DEPTH
+    gw = 3.40
+    gh = 3.20
+    gd = 2.80
 
-    # 1. Chunky rounded pearl-white portal frame (Extruded arch with real smooth bevels!)
-    # Built in XZ plane (front face at Y = 0, extending backward along -Y to -gd)
     curve = bpy.data.curves.new("GoalArchCurve", type="CURVE")
     curve.dimensions = "2D"
     curve.fill_mode = "BOTH"
-    curve.extrude = 0.52
-    curve.bevel_depth = 0.14
+    curve.extrude = 0.62
+    curve.bevel_depth = 0.16
     curve.bevel_resolution = 4
 
     def add_rounded_rect_spline(c_data, half_w, top_h, corner_r):
         sp = c_data.splines.new("POLY")
         pts = [(-half_w, 0.0)]
         steps = 10
-        # Top-left arc
         for i in range(steps + 1):
             a = math.pi - (i / steps) * (math.pi * 0.5)
             pts.append((-half_w + corner_r + math.cos(a) * corner_r, top_h - corner_r + math.sin(a) * corner_r))
-        # Top-right arc
         for i in range(steps + 1):
             a = math.pi * 0.5 - (i / steps) * (math.pi * 0.5)
             pts.append((half_w - corner_r + math.cos(a) * corner_r, top_h - corner_r + math.sin(a) * corner_r))
@@ -345,20 +419,20 @@ def build_goal_arch_module(mats):
             sp.points[idx].co = (px, pz, 0.0, 1.0)
         sp.use_cyclic_u = True
 
-    add_rounded_rect_spline(curve, gw + 0.62, gh + 0.56, 0.78)
+    add_rounded_rect_spline(curve, gw + 0.68, gh + 0.62, 0.84)
     add_rounded_rect_spline(curve, gw, gh, 0.36)
 
     arch_curve_obj = bpy.data.objects.new("GoalArchTmp", curve)
     col.objects.link(arch_curve_obj)
     arch_curve_obj.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
-    arch_curve_obj.location = Vector((0.0, -0.52, 0.0))
+    arch_curve_obj.location = Vector((0.0, -0.62, 0.0))
 
     deps = bpy.context.evaluated_depsgraph_get()
     arch_mesh = bpy.data.meshes.new_from_object(arch_curve_obj.evaluated_get(deps))
     arch_obj = bpy.data.objects.new("GoalArchWhite", arch_mesh)
     col.objects.link(arch_obj)
     arch_obj.rotation_euler = (math.pi * 0.5, 0.0, 0.0)
-    arch_obj.location = Vector((0.0, -0.52, 0.0))
+    arch_obj.location = Vector((0.0, -0.62, 0.0))
     arch_obj.data.materials.clear()
     arch_obj.data.materials.append(mats["white"])
     for poly in arch_obj.data.polygons:
@@ -366,16 +440,13 @@ def build_goal_arch_module(mats):
     bpy.data.objects.remove(arch_curve_obj, do_unlink=True)
     bpy.data.curves.remove(curve)
 
-    # 2. Chunky navy-blue corner base boots flanking the goal posts
     for sx in (-1.0, 1.0):
-        add_beveled_box(col, f"GoalBoot_{sx}", (0.78, 1.25, 0.42), (sx * (gw + 0.34), -0.58, 0.21),
-                        mats["navy"], bevel_width=0.04, segments=3)
-        # Side outer recessed housing wall
-        add_beveled_box(col, f"GoalSide_{sx}", (0.36, gd, gh + 0.25), (sx * (gw + 0.22), -gd * 0.5, (gh + 0.25) * 0.5),
+        add_beveled_box(col, f"GoalBoot_{sx}", (0.86, 1.35, 0.44), (sx * (gw + 0.36), -0.62, 0.22),
+                        mats["navy"], bevel_width=0.045, segments=3)
+        add_beveled_box(col, f"GoalSide_{sx}", (0.38, gd, gh + 0.25), (sx * (gw + 0.22), -gd * 0.5, (gh + 0.25) * 0.5),
                         mats["plinth"], bevel_width=0.04, segments=2)
 
-    # 3. Roof slab & horizontal slatted industrial shutter back-wall (just like Image 2!)
-    add_beveled_box(col, "GoalRoof", (gw * 2 + 0.8, gd, 0.36), (0.0, -gd * 0.5, gh + 0.18),
+    add_beveled_box(col, "GoalRoof", (gw * 2 + 0.9, gd, 0.38), (0.0, -gd * 0.5, gh + 0.20),
                     mats["plinth"], bevel_width=0.04, segments=2)
     add_beveled_box(col, "GoalBackSolid", (gw * 2 + 0.2, 0.28, gh), (0.0, -gd + 0.14, gh * 0.5),
                     mats["shutter_red"], bevel_width=0.02, segments=1)
@@ -384,32 +455,21 @@ def build_goal_arch_module(mats):
         add_beveled_box(col, f"GoalSlat_{k}", (gw * 2 - 0.1, 0.12, 0.14), (0.0, -gd + 0.30, sz),
                         mats["shutter_red"], bevel_width=0.018, segments=1)
 
-    # 4. Crisp glowing inner red crossbar LED + goal-line threshold
     add_beveled_box(col, "GoalInnerTopLED", (gw * 2 - 0.4, 0.10, 0.08), (0.0, -0.18, gh - 0.06),
                     mats["red_led"], bevel_width=0.015, segments=1)
     add_beveled_box(col, "GoalFloorLED", (gw * 2, 0.16, 0.05), (0.0, -0.05, 0.025),
                     mats["red_led"], bevel_width=0.01, segments=1)
 
-    # 5. Twin stylized notched team pennant banners hanging down the white outer flanks (Image 2 signature!)
     for sx in (-1.0, 1.0):
-        bx = sx * (gw + 0.72)
+        bx = sx * (gw + 0.78)
         mesh = bpy.data.meshes.new(f"BannerMesh_{sx}")
         b_obj = bpy.data.objects.new(f"GoalBanner_{sx}", mesh)
         col.objects.link(b_obj)
         bm = bmesh.new()
-        w = 0.28
-        h_top = 2.65
-        h_bot = 0.85
-        h_notch = 1.15
-        pts = [
-            (-w, 0.0, h_top),
-            (w, 0.0, h_top),
-            (w, 0.0, h_bot),
-            (0.0, 0.0, h_notch),
-            (-w, 0.0, h_bot),
-        ]
-        fv = [bm.verts.new((p[0], 0.04, p[2])) for p in pts]
-        bv = [bm.verts.new((p[0], -0.04, p[2])) for p in pts]
+        w = 0.30
+        pts = [(-w, 0.0, 2.75), (w, 0.0, 2.75), (w, 0.0, 0.85), (0.0, 0.0, 1.18), (-w, 0.0, 0.85)]
+        fv = [bm.verts.new((p[0], 0.045, p[2])) for p in pts]
+        bv = [bm.verts.new((p[0], -0.045, p[2])) for p in pts]
         bm.faces.new(fv)
         bm.faces.new(list(reversed(bv)))
         for i in range(len(pts)):
@@ -418,7 +478,7 @@ def build_goal_arch_module(mats):
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         bm.to_mesh(mesh)
         bm.free()
-        b_obj.location = Vector((bx, 0.08, 0.0))
+        b_obj.location = Vector((bx, 0.10, 0.0))
         b_obj.data.materials.append(mats["banner_red"])
 
     return col
@@ -451,11 +511,10 @@ def main():
     export_collection_glb(col_corner, os.path.join(OUT_MODELS, "wall_harbor_corner.glb"))
     export_collection_glb(col_goal, os.path.join(OUT_MODELS, "goal_harbor.glb"))
 
-    # Arrange cleanly side-by-side in the saved .blend file so Wayne can inspect/edit all 3 easily!
     for obj in col_corner.objects:
-        obj.location.x += 5.5
+        obj.location.x += 6.5
     for obj in col_goal.objects:
-        obj.location.y -= 5.5
+        obj.location.y -= 6.5
 
     bpy.ops.wm.save_as_mainfile(filepath=OUT_BLEND)
     print(f"[blender] Saved editable Blender source: {OUT_BLEND}")
