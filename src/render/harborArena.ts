@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   GOAL_HALF_W,
-  GOAL_HEIGHT,
   PITCH_HALF_L,
   PITCH_HALF_W,
 } from '../sim/constants.ts';
@@ -18,61 +17,41 @@ function makeRng(seed: number): () => number {
 }
 
 /**
- * Pure, buttery-smooth dusk Sunset Harbor sky & bay horizon gradient (no blurry painted
- * buildings — the city skyline, monorail bridge & cranes are crisp real 3D silhouettes with parallax!).
+ * Clean, understated stylized indoor crowd texture for the compact 5-row terraced stands.
  */
-function createSunsetHarborSkyTexture(): THREE.CanvasTexture {
-  const W = 1024;
-  const H = 512;
+function createIndoorCrowdRowTexture(): THREE.CanvasTexture {
+  const W = 512;
+  const H = 64;
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
   const ctx = c.getContext('2d')!;
-  const rng = makeRng(2088);
+  const rng = makeRng(6210);
 
-  const horizonY = H * 0.53;
+  ctx.clearRect(0, 0, W, H);
+  const shirtCols = ['#3d72b8', '#b8424d', '#c49648', '#8d9cb2', '#4a7f8c', '#6a5b94', '#38465c'];
 
-  // 1. Smooth stylized dusk sky gradient (zenith twilight indigo -> lavender -> coral peach -> warm gold)
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-  skyGrad.addColorStop(0.0, '#141e3e');
-  skyGrad.addColorStop(0.32, '#273a6e');
-  skyGrad.addColorStop(0.62, '#5c5890');
-  skyGrad.addColorStop(0.82, '#c87c8a');
-  skyGrad.addColorStop(0.94, '#f0a67c');
-  skyGrad.addColorStop(1.0, '#ffd69a');
-  ctx.fillStyle = skyGrad;
-  ctx.fillRect(0, 0, W, horizonY);
+  for (let x = 14; x < W - 14; x += 20) {
+    // Clean aisle gap in center
+    if (Math.abs(x - W * 0.5) < 26) continue;
+    if (rng() < 0.16) continue;
+    const jx = x + (rng() - 0.5) * 5;
+    const jy = H * 0.62 + (rng() - 0.5) * 4;
 
-  // Soft warm sunset glow centered directly behind the North goal
-  const sunX = W * 0.5;
-  const sunGlow = ctx.createRadialGradient(sunX, horizonY - 6, 8, sunX, horizonY - 6, 260);
-  sunGlow.addColorStop(0.0, 'rgba(255, 228, 162, 0.90)');
-  sunGlow.addColorStop(0.4, 'rgba(246, 158, 122, 0.42)');
-  sunGlow.addColorStop(1.0, 'rgba(246, 158, 122, 0.0)');
-  ctx.fillStyle = sunGlow;
-  ctx.fillRect(0, 0, W, horizonY);
-
-  // Soft wispy pastel dusk clouds
-  for (let i = 0; i < 22; i++) {
-    const cx = rng() * W;
-    const cy = horizonY - 30 - rng() * 115;
-    const rw = 48 + rng() * 110;
-    const rh = 6 + rng() * 12;
-    ctx.fillStyle = `rgba(255, 212, 184, ${0.07 + rng() * 0.12})`;
+    // Stylized seated torso/shoulders
+    ctx.fillStyle = shirtCols[Math.floor(rng() * shirtCols.length)];
     ctx.beginPath();
-    ctx.ellipse(cx, cy, rw, rh, 0, 0, Math.PI * 2);
+    ctx.ellipse(jx, jy + 8, 7.5, 11.5, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(jx - 7.5, jy + 8, 15, H - (jy + 8));
+
+    // Stylized head
+    ctx.fillStyle = rng() > 0.4 ? '#c49e88' : '#85624e';
+    ctx.beginPath();
+    ctx.arc(jx, jy - 8, 5.2, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // 2. Smooth dusk harbor water horizon below
-  const waterGrad = ctx.createLinearGradient(0, horizonY, 0, H);
-  waterGrad.addColorStop(0.0, '#d89b88');
-  waterGrad.addColorStop(0.14, '#5e6490');
-  waterGrad.addColorStop(0.40, '#27375e');
-  waterGrad.addColorStop(1.0, '#0d162a');
-  ctx.fillStyle = waterGrad;
-  ctx.fillRect(0, horizonY, W, H - horizonY);
-
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -80,352 +59,379 @@ function createSunsetHarborSkyTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/**
- * Stylized colorful open-air harbor crowd seating texture (pairs with Image 2's sunny dusk palette!).
- */
-function createHarborCrowdTexture(): THREE.CanvasTexture {
-  const W = 512;
-  const H = 256;
-  const c = document.createElement('canvas');
-  c.width = W;
-  c.height = H;
-  const ctx = c.getContext('2d')!;
-  const rng = makeRng(5150);
-
-  ctx.fillStyle = '#3b4559';
-  ctx.fillRect(0, 0, W, H);
-
-  const rows = 10;
-  const rowH = H / rows;
-  const shirtCols = ['#4573ad', '#ad4c58', '#b88f4c', '#9aa6ba', '#49828f', '#6b5e96', '#b8724e'];
-
-  for (let r = 0; r < rows; r++) {
-    const y = r * rowH;
-    // Clean stylized twilight-lit concrete bleachers
-    ctx.fillStyle = r % 2 === 0 ? '#4d586e' : '#434d61';
-    ctx.fillRect(0, y, W, rowH * 0.64);
-    ctx.fillStyle = '#252d3d';
-    ctx.fillRect(0, y + rowH * 0.64, W, rowH * 0.36);
-
-    for (let x = 10; x < W - 10; x += 12) {
-      if (Math.abs(x - W * 0.5) < 20) continue;
-      if (rng() < 0.20) continue;
-      const jx = x + (rng() - 0.5) * 3.5;
-      const jy = y + rowH * 0.52;
-      ctx.fillStyle = shirtCols[Math.floor(rng() * shirtCols.length)];
-      ctx.beginPath();
-      ctx.ellipse(jx, jy + 2.5, 4.2, 4.4, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = rng() > 0.4 ? '#c4a08a' : '#856452';
-      ctx.beginPath();
-      ctx.arc(jx, jy - 3.6, 2.7, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-  ctx.fillStyle = '#4f596b';
-  ctx.fillRect(W * 0.5 - 16, 0, 32, H);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
+interface GlassNode {
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+  h: number;
 }
 
 /**
- * Renders the diegetic physical `0 - 0` LED stadium scoreboard mounted above the North goal!
+ * Builds ONE continuous, ultra-transparent angled cyan energy glass ribbon + razor-sharp glowing
+ * top rim along one half of the arena perimeter (North Goal -> Corner -> Sidewall -> Corner -> South Goal).
+ * Sweeps cleanly UP taller in front of the side grandstands and steps cleanly down across the ends!
  */
-function renderScoreboardCanvas(
-  canvas: HTMLCanvasElement,
-  scoreBlue: number,
-  scoreRed: number,
-): void {
-  const W = canvas.width;
-  const H = canvas.height;
-  const ctx = canvas.getContext('2d')!;
+function buildContinuousGlassHalf(parent: THREE.Group, side: -1 | 1): void {
+  const baseY = 2.02; // Sits directly in the top glass channel of our 2.05m Blender parapet!
+  const outBase = 0.84; // Aligns cleanly with the outer glass track on the broad 1.15m parapet shelf!
+  const flareTan = Math.tan((16 * Math.PI) / 180);
 
-  ctx.fillStyle = '#0d1422';
-  ctx.fillRect(0, 0, W, H);
+  const gx = side * (GOAL_HALF_W + 1.06); // starts flush at the sculpted white goal arch cheek
+  const ex = side * (PITCH_HALF_W + outBase);
+  const ezN = -(PITCH_HALF_L + outBase);
+  const ezS = PITCH_HALF_L + outBase;
 
-  // Subtle LED dot-matrix background grid
-  ctx.fillStyle = 'rgba(255,255,255,0.035)';
-  for (let y = 6; y < H; y += 8) {
-    for (let x = 6; x < W; x += 8) {
-      ctx.fillRect(x, y, 3, 3);
-    }
+  const hEnd = 1.08; // Sleek lower height across the North & South ends
+  const hSide = 1.95; // Taller sweeping height shielding the compact side grandstands!
+
+  // Ordered points from North Goal -> NE/NW corner -> along sidewall -> SE/SW corner -> South Goal
+  const nodes: GlassNode[] = [
+    { x: gx, z: ezN, nx: 0, nz: -1, h: hEnd },
+    { x: side * (PITCH_HALF_W - 2.6), z: ezN, nx: 0, nz: -1, h: hEnd },
+    // Smooth diagonal step-up right around the corner!
+    { x: ex, z: ezN, nx: side * Math.SQRT1_2, nz: -Math.SQRT1_2, h: hSide * 0.82 },
+    { x: ex, z: -(PITCH_HALF_L - 3.6), nx: side, nz: 0, h: hSide },
+    { x: ex, z: 0, nx: side, nz: 0, h: hSide },
+    { x: ex, z: PITCH_HALF_L - 3.6, nx: side, nz: 0, h: hSide },
+    { x: ex, z: ezS, nx: side * Math.SQRT1_2, nz: Math.SQRT1_2, h: hSide * 0.82 },
+    { x: side * (PITCH_HALF_W - 2.6), z: ezS, nx: 0, nz: 1, h: hEnd },
+    { x: gx, z: ezS, nx: 0, nz: 1, h: hEnd },
+  ];
+
+  // Build smooth quad-strip glass pane geometry
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const topEdgePts: THREE.Vector3[] = [];
+  const botEdgePts: THREE.Vector3[] = [];
+
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const flare = n.h * flareTan;
+    const bx = n.x;
+    const by = baseY;
+    const bz = n.z;
+    const tx = n.x + n.nx * flare;
+    const ty = baseY + n.h;
+    const tz = n.z + n.nz * flare;
+
+    positions.push(bx, by, bz, tx, ty, tz);
+    uvs.push(i / (nodes.length - 1), 0, i / (nodes.length - 1), 1);
+    botEdgePts.push(new THREE.Vector3(bx, by + 0.03, bz));
+    topEdgePts.push(new THREE.Vector3(tx, ty, tz));
   }
 
-  ctx.font = '900 108px "Segoe UI", system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  for (let i = 0; i < nodes.length - 1; i++) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    indices.push(a, c, d, a, d, b);
+  }
 
-  // Blue team score (left)
-  ctx.shadowColor = '#38b6ff';
-  ctx.shadowBlur = 18;
-  ctx.fillStyle = '#5cd4ff';
-  ctx.fillText(String(scoreBlue), W * 0.25, H * 0.54);
+  const glassGeo = new THREE.BufferGeometry();
+  glassGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  glassGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  glassGeo.setIndex(indices);
+  glassGeo.computeVertexNormals();
 
-  // Center dash
-  ctx.shadowBlur = 6;
-  ctx.fillStyle = '#b4c6dc';
-  ctx.fillText('-', W * 0.5, H * 0.50);
+  // Ultra-clear tinted cyan energy glass (~11% opacity — crisp & airy, NEVER milky!)
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x62d4ff,
+    emissive: new THREE.Color(0x1f88c8),
+    emissiveIntensity: 0.25,
+    metalness: 0.15,
+    roughness: 0.06,
+    transparent: true,
+    opacity: 0.11,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const glassMesh = new THREE.Mesh(glassGeo, glassMat);
+  glassMesh.renderOrder = 4;
+  parent.add(glassMesh);
 
-  // Red team score (right)
-  ctx.shadowColor = '#ff4252';
-  ctx.shadowBlur = 18;
-  ctx.fillStyle = '#ff6370';
-  ctx.fillText(String(scoreRed), W * 0.75, H * 0.54);
-  ctx.shadowBlur = 0;
+  // Razor-sharp continuous glowing cyan top rim tube + subtle bottom edge line!
+  const rimMat = new THREE.MeshBasicMaterial({ color: 0x70ecff });
+  const rimSoftMat = new THREE.MeshBasicMaterial({
+    color: 0x52d8ff,
+    transparent: true,
+    opacity: 0.55,
+  });
+
+  for (let i = 0; i < topEdgePts.length - 1; i++) {
+    const p0 = topEdgePts[i];
+    const p1 = topEdgePts[i + 1];
+    const segLen = p0.distanceTo(p1);
+    if (segLen < 0.05) continue;
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, segLen, 8), rimMat);
+    tube.position.copy(p0).add(p1).multiplyScalar(0.5);
+    tube.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p1.clone().sub(p0).normalize());
+    parent.add(tube);
+
+    const b0 = botEdgePts[i];
+    const b1 = botEdgePts[i + 1];
+    const bLen = b0.distanceTo(b1);
+    const bTube = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, bLen, 6), rimSoftMat);
+    bTube.position.copy(b0).add(b1).multiplyScalar(0.5);
+    bTube.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b1.clone().sub(b0).normalize());
+    parent.add(bTube);
+  }
+
+  // Crisp glowing cyan vertical edge posts at the goal cheek ends and corner transitions!
+  for (const idx of [0, 2, 6, 8]) {
+    const b = botEdgePts[idx];
+    const t = topEdgePts[idx];
+    const len = b.distanceTo(t);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, len, 8), rimMat);
+    post.position.copy(b).add(t).multiplyScalar(0.5);
+    post.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), t.clone().sub(b).normalize());
+    parent.add(post);
+  }
 }
 
 /**
- * Self-contained Sunset Harbor Waterfront Arena:
- * - Loads and tiles our Blender 5.1 sculpted modular White/Navy + Bevel-Cut Cyan Glass wall GLBs
- *   and stylized rounded white Goal Arch GLBs cleanly around the exact 27m x 42m pitch!
- * - Mounts a live diegetic `0 - 0` LED scoreboard above the North goal.
- * - Surrounds the arena with Image 2's open-air Sunset Harbor skyline dome + shimmering water
- *   + twin white sail-fabric canopy side grandstands!
+ * Pro Indoor Arena:
+ * - Monumental 2.05m-tall, 8.5m-long Blender 5.1 sculpted pearl-white & cobalt-navy parapet walls
+ * - ONE continuous ultra-clear 16-deg angled cyan energy glass ribbon with razor-sharp glowing top edge
+ * - Clean sculpted rounded pearl-white Goal Arches with flush front-mounted crimson/blue banners (no boxy scoreboard!)
+ * - Compact 5-row 3D-stepped terraced indoor grandstands + sculpted curved arch canopies + vaulted indoor stadium roof!
  */
 export class HarborArena {
   readonly group = new THREE.Group();
-  private readonly scoreCanvas: HTMLCanvasElement;
-  private readonly scoreTex: THREE.CanvasTexture;
-  private lastBlue = -1;
-  private lastRed = -1;
 
   constructor(parent: THREE.Group) {
     parent.add(this.group);
     this.group.visible = false;
 
-    this.scoreCanvas = document.createElement('canvas');
-    this.scoreCanvas.width = 512;
-    this.scoreCanvas.height = 192;
-    this.scoreTex = new THREE.CanvasTexture(this.scoreCanvas);
-    this.scoreTex.colorSpace = THREE.SRGBColorSpace;
-    this.updateScore(0, 0);
-
-    this.buildSkyAndCanopyStands();
-    this.buildPaintedHarborBackdrop();
-    this.buildDiegeticGoalScoreboard();
+    this.buildContinuousGlass();
+    this.buildCompactIndoorStadium();
     void this.loadBlenderWallKit();
   }
 
-  updateScore(scoreBlue: number, scoreRed: number): void {
-    if (scoreBlue === this.lastBlue && scoreRed === this.lastRed) return;
-    this.lastBlue = scoreBlue;
-    this.lastRed = scoreRed;
-    renderScoreboardCanvas(this.scoreCanvas, scoreBlue, scoreRed);
-    this.scoreTex.needsUpdate = true;
+  // Retained for clean ArenaScene API compatibility (no boxy scoreboard blocking the goal arch!)
+  updateScore(_scoreBlue: number, _scoreRed: number): void {
+    // Score is cleanly displayed on the sleek HUD scoreboard while keeping the sculpted Goal Arch pure!
   }
 
-  private buildSkyAndCanopyStands(): void {
-    // 1. Open-air Sunset Harbor 360-degree sky & bay horizon dome (fog: false so the sunset glows vividly!)
-    const skyTex = createSunsetHarborSkyTexture();
-    const skyMat = new THREE.MeshBasicMaterial({
-      map: skyTex,
-      side: THREE.BackSide,
-      fog: false,
-      depthWrite: false,
-    });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(118, 48, 24), skyMat);
-    // Rotate so u = 0.5 (sunset glow) sits right behind the North (-Z) goal!
-    skyDome.rotation.y = Math.PI * 0.5;
-    skyDome.position.y = 4.5;
-    skyDome.renderOrder = -2;
-    this.group.add(skyDome);
+  private buildContinuousGlass(): void {
+    buildContinuousGlassHalf(this.group, -1);
+    buildContinuousGlassHalf(this.group, 1);
+  }
 
-    // 2. Shimmering dusk bay water plane stretching out beyond the harbor pier
-    const waterMat = new THREE.MeshStandardMaterial({
-      color: 0x3b4d78,
-      metalness: 0.55,
-      roughness: 0.24,
-    });
-    const waterPlane = new THREE.Mesh(new THREE.PlaneGeometry(240, 240), waterMat);
-    waterPlane.rotation.x = -Math.PI * 0.5;
-    waterPlane.position.y = -1.6;
-    this.group.add(waterPlane);
-
-    // 3. Pier concrete promenade apron around the stadium
-    const pierMat = new THREE.MeshStandardMaterial({
-      color: 0x263144,
-      metalness: 0.30,
-      roughness: 0.72,
-    });
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(PITCH_HALF_W * 2 + 12, 1.4, PITCH_HALF_L * 2 + 8), pierMat);
-    pier.position.y = -0.74;
-    pier.receiveShadow = true;
-    this.group.add(pier);
-
-    // 4. Twin Open-Air White Sail-Fabric Canopy Side Grandstands (West & East only — North horizon stays 100% open!)
-    const crowdTex = createHarborCrowdTexture();
-    crowdTex.repeat.set(3.5, 1);
-    const crowdMat = new THREE.MeshStandardMaterial({
-      map: crowdTex,
+  private buildCompactIndoorStadium(): void {
+    const crowdRowTex = createIndoorCrowdRowTexture();
+    crowdRowTex.repeat.set(4.5, 1);
+    const crowdCardMat = new THREE.MeshStandardMaterial({
+      map: crowdRowTex,
+      transparent: true,
+      alphaTest: 0.35,
       roughness: 0.85,
-      metalness: 0.05,
-    });
-    const standBaseMat = new THREE.MeshStandardMaterial({
-      color: 0x27354b,
-      roughness: 0.62,
-      metalness: 0.35,
-    });
-    const steelArchMat = new THREE.MeshStandardMaterial({
-      color: 0x1e2c44,
-      metalness: 0.68,
-      roughness: 0.36,
-    });
-    // Warm sunlit sail-fabric canopy (catches the peach-gold sunset underneath!)
-    const sailMat = new THREE.MeshStandardMaterial({
-      color: 0xf4e4da,
-      emissive: new THREE.Color(0xffb48a),
-      emissiveIntensity: 0.14,
-      roughness: 0.55,
       metalness: 0.05,
       side: THREE.DoubleSide,
     });
-    const lampMat = new THREE.MeshBasicMaterial({ color: 0xfff0d4 });
+
+    const stepMat = new THREE.MeshStandardMaterial({
+      color: 0x263144,
+      roughness: 0.72,
+      metalness: 0.25,
+    });
+    const riserMat = new THREE.MeshStandardMaterial({
+      color: 0x161e2c,
+      roughness: 0.78,
+      metalness: 0.30,
+    });
+    const archMat = new THREE.MeshStandardMaterial({
+      color: 0x1a263b,
+      metalness: 0.72,
+      roughness: 0.36,
+    });
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: 0xd8e0ec,
+      emissive: new THREE.Color(0x98b4dc),
+      emissiveIntensity: 0.08,
+      roughness: 0.48,
+      metalness: 0.14,
+      side: THREE.DoubleSide,
+    });
+    const wallShellMat = new THREE.MeshStandardMaterial({
+      color: 0x111927,
+      roughness: 0.82,
+      metalness: 0.35,
+    });
+    const trussMat = new THREE.MeshStandardMaterial({
+      color: 0x172030,
+      metalness: 0.68,
+      roughness: 0.46,
+    });
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0xeef6ff });
+    const accentBlueMat = new THREE.MeshBasicMaterial({ color: 0x42b8ff, transparent: true, opacity: 0.55 });
+    const accentRedMat = new THREE.MeshBasicMaterial({ color: 0xff4a5c, transparent: true, opacity: 0.55 });
+
+    // --- 1. COMPACT 5-ROW 3D-STEPPED TERRACED SIDE GRANDSTANDS + SCULPTED CURVED ARCH CANOPIES ---
+    const rows = 5;
+    const stepDepth = 1.15;
+    const stepRise = 0.72;
+    const standLen = 36.0;
 
     for (const side of [-1, 1]) {
-      const standGroup = new THREE.Group();
-      const baseX = side * (PITCH_HALF_W + 2.35);
-      standGroup.position.set(baseX, 0, 0);
+      const stand = new THREE.Group();
+      const baseX = side * (PITCH_HALF_W + 1.55);
+      stand.position.set(baseX, 0, 0);
 
-      // Low retaining wall + raked stylized bleachers
-      const retaining = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.5, 36.0), standBaseMat);
-      retaining.position.set(side * 0.5, 0.75, 0);
-      standGroup.add(retaining);
+      // Real 3D concrete terraced seating steps (compact 5 rows nestled right behind the 2.05m parapet!)
+      for (let r = 0; r < rows; r++) {
+        const rx = side * (0.75 + r * stepDepth);
+        const ry = 2.05 + r * stepRise;
 
-      const bleachers = new THREE.Mesh(new THREE.PlaneGeometry(36.0, 7.6), crowdMat);
-      bleachers.position.set(side * 3.8, 4.1, 0);
-      bleachers.rotation.order = 'YXZ';
-      bleachers.rotation.y = side > 0 ? -Math.PI / 2 : Math.PI / 2;
-      bleachers.rotation.x = -0.82;
-      standGroup.add(bleachers);
+        const tread = new THREE.Mesh(new THREE.BoxGeometry(stepDepth + 0.08, 0.16, standLen), stepMat);
+        tread.position.set(rx, ry, 0);
+        tread.receiveShadow = true;
+        stand.add(tread);
 
-      // 3 Sculpted curved white sail-fabric roof bays cleanly arching OVER both West & East bleachers!
-      const bayZs = [-11.8, 0.0, 11.8];
+        const riser = new THREE.Mesh(new THREE.BoxGeometry(0.14, stepRise, standLen), riserMat);
+        riser.position.set(rx - side * (stepDepth * 0.48), ry - stepRise * 0.5, 0);
+        stand.add(riser);
+
+        // Stylized crowd silhouettes seated cleanly ON each real 3D concrete step!
+        const rowCard = new THREE.Mesh(new THREE.PlaneGeometry(standLen - 1.2, 0.88), crowdCardMat);
+        rowCard.position.set(rx + side * 0.05, ry + 0.46, 0);
+        rowCard.rotation.y = side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5;
+        stand.add(rowCard);
+      }
+
+      // Upper concourse walkway & dark architectural stadium outer backdrop wall behind the 5 rows
+      const backX = side * (0.75 + rows * stepDepth + 0.9);
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(1.4, 18.0, PITCH_HALF_L * 2 + 24), wallShellMat);
+      backWall.position.set(backX + side * 1.4, 9.0, 0);
+      stand.add(backWall);
+
+      const upperWalk = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.35, PITCH_HALF_L * 2 + 20), stepMat);
+      upperWalk.position.set(backX - side * 0.2, 2.05 + rows * stepRise, 0);
+      stand.add(upperWalk);
+
+      // Sleek curved indoor architectural canopy bays + sculpted dark-navy arch ribs (concept signature!)
+      const bayZs = [-12.0, 0.0, 12.0];
       for (const bz of bayZs) {
-        // Build a symmetric curved awning slab (arched upward along X, clean on both left & right sides!)
-        const sailGeo = new THREE.PlaneGeometry(7.6, 10.8, 12, 2);
-        const posAttr = sailGeo.getAttribute('position') as THREE.BufferAttribute;
-        for (let vi = 0; vi < posAttr.count; vi++) {
-          const lx = posAttr.getX(vi); // -3.8 .. +3.8
-          const u = lx / 3.8; // -1 .. +1
-          // Graceful upward parabolic sail arch sloping slightly up toward the pitch edge!
-          const archZ = Math.cos(u * Math.PI * 0.5) * 1.15 - side * u * 0.75;
-          posAttr.setZ(vi, archZ);
+        const canopyGeo = new THREE.PlaneGeometry(7.2, 11.4, 12, 2);
+        const pAttr = canopyGeo.getAttribute('position') as THREE.BufferAttribute;
+        for (let vi = 0; vi < pAttr.count; vi++) {
+          const lx = pAttr.getX(vi);
+          const u = lx / 3.6;
+          const archZ = Math.cos(u * Math.PI * 0.5) * 1.25 - side * u * 0.65;
+          pAttr.setZ(vi, archZ);
         }
-        sailGeo.computeVertexNormals();
-        const sail = new THREE.Mesh(sailGeo, sailMat);
-        sail.rotation.x = -Math.PI * 0.5;
-        sail.position.set(side * 4.6, 9.6, bz);
-        standGroup.add(sail);
+        canopyGeo.computeVertexNormals();
+        const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+        canopy.rotation.x = -Math.PI * 0.5;
+        canopy.position.set(side * 4.4, 9.2, bz);
+        stand.add(canopy);
 
-        // Warm under-canopy light bars tucked neatly under the front edge of the awning
-        const lightStrip = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 3.4), lampMat);
-        lightStrip.position.set(side * 1.2, 9.8, bz);
-        standGroup.add(lightStrip);
+        // Recessed twin warm-white LED stadium light pods tucked cleanly under the canopy front lip
+        for (const lz of [-2.8, 2.8]) {
+          const pod = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.14, 2.8), lampMat);
+          pod.position.set(side * 1.35, 9.25, bz + lz);
+          stand.add(pod);
+        }
       }
 
-      // Swept navy steel structural arch ribs supporting the sail canopies
-      for (const rz of [-17.6, -5.9, 5.9, 17.6]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.55, 10.0, 0.55), steelArchMat);
-        post.position.set(side * 7.8, 5.0, rz);
-        post.rotation.z = side * 0.14;
-        standGroup.add(post);
-
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.42, 0.48), steelArchMat);
-        arm.position.set(side * 4.5, 9.85, rz);
-        arm.rotation.z = -side * 0.14;
-        standGroup.add(arm);
+      // Sculpted curved dark-navy arch rib frames supporting the canopy bays!
+      for (const rz of [-18.0, -6.0, 6.0, 18.0]) {
+        const archPts = [
+          new THREE.Vector3(side * 7.8, 5.4, rz),
+          new THREE.Vector3(side * 7.4, 9.2, rz),
+          new THREE.Vector3(side * 4.2, 10.6, rz),
+          new THREE.Vector3(side * 0.7, 9.5, rz),
+        ];
+        const curve = new THREE.CatmullRomCurve3(archPts);
+        const rib = new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.34, 8, false), archMat);
+        stand.add(rib);
       }
 
-      this.group.add(standGroup);
-    }
-  }
-
-  /**
-   * Curved wide panoramic Sunset Harbor waterfront backdrop (painterly 16:9 vista wrapped cleanly
-   * along a sweeping 115-degree arc behind the North bay — razor-sharp at native res, zero blocky boxes!).
-   */
-  private buildPaintedHarborBackdrop(): void {
-    const texLoader = new THREE.TextureLoader();
-    const skyTex = texLoader.load(`${ASSET_BASE}assets/textures/harbor_skyline.jpg`);
-    skyTex.colorSpace = THREE.SRGBColorSpace;
-    skyTex.anisotropy = 8;
-
-    // Gentle curved panoramic cyclorama cylinder spanning behind the North horizon (radius 92m, arc 118 deg)
-    const radius = 92;
-    const arcSpan = (118 * Math.PI) / 180;
-    const cylHeight = 66;
-    // CylinderGeometry theta=0 is +Z; center at PI (-Z, straight behind North goal!)
-    const cylGeo = new THREE.CylinderGeometry(
-      radius,
-      radius,
-      cylHeight,
-      48,
-      1,
-      true,
-      Math.PI - arcSpan * 0.5,
-      arcSpan,
-    );
-    // Flip UVs horizontally on BackSide so the image reads left-to-right (monorail left, skyline/cranes right!)
-    const uvAttr = cylGeo.getAttribute('uv') as THREE.BufferAttribute;
-    for (let i = 0; i < uvAttr.count; i++) {
-      uvAttr.setX(i, 1 - uvAttr.getX(i));
-    }
-    uvAttr.needsUpdate = true;
-
-    const cylMat = new THREE.MeshBasicMaterial({
-      map: skyTex,
-      side: THREE.BackSide,
-      fog: false,
-      depthWrite: false,
-    });
-    const backdrop = new THREE.Mesh(cylGeo, cylMat);
-    // Position so the painted horizon (monorail bridge, skyline & cranes) sits cleanly behind the North goal!
-    backdrop.position.set(0, 12.0, -4.0);
-    backdrop.renderOrder = -1;
-    this.group.add(backdrop);
-  }
-
-  private buildDiegeticGoalScoreboard(): void {
-    // Sleek physical 0 - 0 LED stadium scoreboard perched cleanly above the North Goal Arch!
-    const sb = new THREE.Group();
-    sb.position.set(0, GOAL_HEIGHT + 1.55, -PITCH_HALF_L - 0.35);
-
-    const frameMat = new THREE.MeshStandardMaterial({
-      color: 0x1d2636,
-      metalness: 0.72,
-      roughness: 0.38,
-    });
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: 0xdce3ee,
-      metalness: 0.18,
-      roughness: 0.42,
-    });
-
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1.75, 0.55), frameMat);
-    sb.add(chassis);
-    const outerRim = new THREE.Mesh(new THREE.BoxGeometry(4.85, 1.95, 0.36), trimMat);
-    outerRim.position.z = -0.10;
-    sb.add(outerRim);
-
-    // Twin mounting struts down into the goal arch roof
-    for (const sx of [-1.45, 1.45]) {
-      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.85, 0.28), frameMat);
-      strut.position.set(sx, -1.10, 0);
-      sb.add(strut);
+      this.group.add(stand);
     }
 
-    const screen = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.25, 1.48),
-      new THREE.MeshBasicMaterial({ map: this.scoreTex }),
-    );
-    screen.position.z = 0.29;
-    sb.add(screen);
+    // --- 2. NORTH END COMPACT TERRACED INDOOR STAND + ARCHITECTURAL BACKDROP WALL (NO SUNSET SKY!) ---
+    const northCrowdTex = createIndoorCrowdRowTexture();
+    northCrowdTex.repeat.set(3.2, 1);
+    const northCrowdMat = new THREE.MeshStandardMaterial({
+      map: northCrowdTex,
+      transparent: true,
+      alphaTest: 0.35,
+      roughness: 0.85,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+    });
 
-    this.group.add(sb);
+    const northStand = new THREE.Group();
+    const northBaseZ = -(PITCH_HALF_L + 3.2);
+    northStand.position.set(0, 0, northBaseZ);
+
+    const northW = PITCH_HALF_W * 2 + 12;
+    for (let r = 0; r < rows; r++) {
+      const rz = -(0.6 + r * stepDepth);
+      const ry = 2.3 + r * stepRise;
+      const tread = new THREE.Mesh(new THREE.BoxGeometry(northW, 0.16, stepDepth + 0.08), stepMat);
+      tread.position.set(0, ry, rz);
+      northStand.add(tread);
+
+      const riser = new THREE.Mesh(new THREE.BoxGeometry(northW, stepRise, 0.14), riserMat);
+      riser.position.set(0, ry - stepRise * 0.5, rz + stepDepth * 0.48);
+      northStand.add(riser);
+
+      const card = new THREE.Mesh(new THREE.PlaneGeometry(northW - 2.0, 0.88), northCrowdMat);
+      card.position.set(0, ry + 0.46, rz - 0.05);
+      northStand.add(card);
+    }
+
+    // Clean dark architectural indoor arena end-wall + upper concourse fascia ribbon behind North stands
+    const northBackZ = -(0.6 + rows * stepDepth + 2.2);
+    const northBackWall = new THREE.Mesh(new THREE.BoxGeometry(northW + 10, 22.0, 1.8), wallShellMat);
+    northBackWall.position.set(0, 11.0, northBackZ);
+    northStand.add(northBackWall);
+
+    const northFascia = new THREE.Mesh(new THREE.BoxGeometry(northW + 4, 1.35, 0.9), archMat);
+    northFascia.position.set(0, 8.8, northBackZ + 1.0);
+    northStand.add(northFascia);
+
+    const northAccent = new THREE.Mesh(new THREE.BoxGeometry(northW - 4, 0.12, 0.12), accentRedMat);
+    northAccent.position.set(0, 8.2, northBackZ + 1.48);
+    northStand.add(northAccent);
+
+    // Subtle North overhead floodlight bank
+    for (const lx of [-10.0, 0.0, 10.0]) {
+      const bank = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.9, 0.5), trussMat);
+      bank.position.set(lx, 14.2, northBackZ + 2.4);
+      bank.rotation.x = 0.45;
+      northStand.add(bank);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(3.7, 0.55), lampMat);
+      face.position.set(lx, 14.08, northBackZ + 2.66);
+      face.rotation.x = 0.45;
+      northStand.add(face);
+    }
+    this.group.add(northStand);
+
+    // Subtle dark South back wall well behind the broadcast camera (so 360-deg orbit stays enclosed!)
+    const southBackWall = new THREE.Mesh(new THREE.BoxGeometry(northW + 14, 22.0, 1.8), wallShellMat);
+    southBackWall.position.set(0, 11.0, PITCH_HALF_L + 15.0);
+    this.group.add(southBackWall);
+
+    const southAccent = new THREE.Mesh(new THREE.BoxGeometry(northW - 4, 0.12, 0.12), accentBlueMat);
+    southAccent.position.set(0, 8.2, PITCH_HALF_L + 14.05);
+    this.group.add(southAccent);
+
+    // --- 3. VAULTED INDOOR STADIUM ROOF TRUSSES & OVERHEAD LIGHT GIRDERS ---
+    for (const tz of [-16.0, -5.5, 5.5, 16.0]) {
+      const girder = new THREE.Mesh(new THREE.BoxGeometry(PITCH_HALF_W * 2 + 18, 0.75, 0.85), trussMat);
+      girder.position.set(0, 21.8, tz);
+      this.group.add(girder);
+    }
+    for (const tx of [-12.0, 12.0]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.65, PITCH_HALF_L * 2 + 20), trussMat);
+      rail.position.set(tx, 22.3, 0);
+      this.group.add(rail);
+    }
   }
 
   private async loadBlenderWallKit(): Promise<void> {
@@ -441,17 +447,8 @@ export class HarborArena {
         root.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             const m = obj as THREE.Mesh;
-            const mat = m.material as THREE.MeshStandardMaterial;
-            if (mat && mat.name === 'HarborCyanGlass') {
-              mat.transparent = true;
-              mat.opacity = 0.26;
-              mat.depthWrite = false;
-              mat.side = THREE.DoubleSide;
-              m.renderOrder = 4;
-            } else {
-              m.castShadow = true;
-              m.receiveShadow = true;
-            }
+            m.castShadow = true;
+            m.receiveShadow = true;
           }
         });
       };
@@ -460,7 +457,6 @@ export class HarborArena {
       prepModel(cornerGltf.scene);
       prepModel(goalGltf.scene);
 
-      // Helper to clone a wall piece cleanly
       const placeStraight = (x: number, z: number, rotY: number, scaleX = 1.0) => {
         const inst = straightGltf.scene.clone(true);
         inst.position.set(x, 0, z);
@@ -476,17 +472,17 @@ export class HarborArena {
         this.group.add(inst);
       };
 
-      // 1. Place all 4 Blender-sculpted 90-degree Corner Modules cleanly at the pitch corners!
+      // 1. Place all 4 Monumental 90-degree Corner Modules (4.5m leg each way)
       placeCorner(-PITCH_HALF_W, PITCH_HALF_L, 0); // South-West
       placeCorner(PITCH_HALF_W, PITCH_HALF_L, Math.PI * 0.5); // South-East
       placeCorner(PITCH_HALF_W, -PITCH_HALF_L, Math.PI); // North-East
       placeCorner(-PITCH_HALF_W, -PITCH_HALF_L, -Math.PI * 0.5); // North-West
 
-      // 2. Tile 7 long 4.5m Straight Modules along West & East sidewalls (spans 33.0m between the two 4.5m corner legs -> 9 total bays matching 9 deck rows 1:1!)
-      const sideSpan = PITCH_HALF_L * 2 - 9.0; // 33.0m
-      const sideCount = 7;
-      const sideStep = sideSpan / sideCount; // ~4.714m
-      const sideScaleX = sideStep / 4.5; // 1.0476x exact snap!
+      // 2. Tile ONLY 4 LONG 8.25m Straight Modules along each sidewall (clean, grand, monumental!)
+      const sideSpan = PITCH_HALF_L * 2 - 9.0; // 33.0m between the two 4.5m corner legs
+      const sideCount = 4;
+      const sideStep = sideSpan / sideCount; // 8.25m per sweeping bay!
+      const sideScaleX = sideStep / 8.5; // ~0.9706x exact snap!
       for (const side of [-1, 1]) {
         const rotY = side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
         for (let i = 0; i < sideCount; i++) {
@@ -495,11 +491,11 @@ export class HarborArena {
         }
       }
 
-      // 3. Tile 1 long Straight Module on each flank of both North & South Endwalls (2 total long bays per side of goal, exact Image 2 rhythm!)
-      const flankStart = GOAL_HALF_W + 0.58; // 3.98m (flush against sculpted goal arch cheeks!)
-      const flankEnd = PITCH_HALF_W - 4.5; // 9.00m (flush against 4.5m corner leg!)
-      const flankSpan = flankEnd - flankStart; // 5.02m
-      const flankScaleX = flankSpan / 4.5;
+      // 3. Tile 1 clean bay on each flank between the broad Goal Arch cheek (4.42m) and Corner leg (9.00m)
+      const flankStart = GOAL_HALF_W + 1.02; // 4.42m
+      const flankEnd = PITCH_HALF_W - 4.5; // 9.00m
+      const flankSpan = flankEnd - flankStart; // 4.58m
+      const flankScaleX = flankSpan / 8.5;
       for (const endSign of [-1, 1]) {
         const rotY = endSign < 0 ? Math.PI : 0;
         for (const sx of [-1, 1]) {
@@ -507,13 +503,12 @@ export class HarborArena {
         }
       }
 
-      // 4. Place Blender-sculpted Goal Arch at North (-Z = Red) & South (+Z = Blue)!
+      // 4. Place Monumental Sculpted White Goal Arches with FLUSH front-mounted crimson/blue banners!
       const northGoal = goalGltf.scene.clone(true);
       northGoal.position.set(0, 0, -PITCH_HALF_L);
       northGoal.rotation.y = Math.PI;
       this.group.add(northGoal);
 
-      // Clone South goal and recolor crimson accents -> Cobalt Blue for Brutal Deluxe's end!
       const southGoal = goalGltf.scene.clone(true);
       southGoal.position.set(0, 0, PITCH_HALF_L);
       southGoal.rotation.y = 0;
@@ -540,7 +535,7 @@ export class HarborArena {
       });
       this.group.add(southGoal);
     } catch (err) {
-      console.error('[HarborArena] Failed to load Blender wall kit GLBs:', err);
+      console.error('[ProArena] Failed to load Blender wall kit GLBs:', err);
     }
   }
 }

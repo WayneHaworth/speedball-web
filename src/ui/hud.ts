@@ -115,7 +115,7 @@ export class GameHUD {
           <button class="hud-btn" data-local-p="coop">2P Co-op</button>
         </div>
         <div class="btn-grid" id="arena-theme-row">
-          <button class="hud-btn active" data-arena="harbor">Harbor</button>
+          <button class="hud-btn active" data-arena="harbor">Pro Arena</button>
           <button class="hud-btn" data-arena="rink">Glass Rink</button>
           <button class="hud-btn" data-arena="open">Open Pitch</button>
         </div>

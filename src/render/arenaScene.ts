@@ -486,19 +486,13 @@ export class ArenaScene {
     this.indoorWallsGroup.visible = isRink;
     this.openPitchGroup.visible = isOpen;
     this.stadiumBowlGroup.visible = !isHarbor;
-    this.apronMesh.visible = !isHarbor;
+    this.apronMesh.visible = true;
 
-    if (isHarbor) {
-      this.sceneRef.background = new THREE.Color(0x28365c);
-      this.sceneRef.fog = new THREE.FogExp2(0x464e78, 0.0028);
-      this.keyLight.color.setHex(0xffdfc2);
-      this.ambientLight.color.setHex(0xc8bce8);
-    } else {
-      this.sceneRef.background = new THREE.Color(0x0b1119);
-      this.sceneRef.fog = new THREE.FogExp2(0x182230, 0.0065);
-      this.keyLight.color.setHex(0xe6efff);
-      this.ambientLight.color.setHex(0x9db8dc);
-    }
+    // Keep crisp moody nocturnal indoor stadium lighting across all 3 arenas!
+    this.sceneRef.background = new THREE.Color(0x0b1119);
+    this.sceneRef.fog = new THREE.FogExp2(0x182230, 0.0065);
+    this.keyLight.color.setHex(isHarbor ? 0xfff0e0 : 0xe6efff);
+    this.ambientLight.color.setHex(0x9db8dc);
   }
 
   setScoreboard(scoreBlue: number, scoreRed: number): void {
