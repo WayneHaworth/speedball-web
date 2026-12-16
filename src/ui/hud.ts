@@ -3,7 +3,6 @@ import { SMOG_DEFAULTS, STEEL_DEFAULTS } from '../render/arenaDefaults.ts';
 import type { ArenaTheme, GoalStyle } from '../render/arenaScene.ts';
 import type { AnimKey } from '../render/characterRig.ts';
 import { FLOOR_STYLES, type FloorStyle } from '../render/deckFloor.ts';
-import { INDICATOR_STYLES, type IndicatorStyle } from '../render/playerIndicator.ts';
 import type { PlayerArchetype, PlayerRole } from '../sim/constants.ts';
 import type { SimSnapshot } from '../sim/types.ts';
 
@@ -18,7 +17,6 @@ export interface HudCallbacks {
   onFloorStyleSelected: (style: FloorStyle) => void;
   onGroundingToggle: (key: GroundingOptionKey, enabled: boolean) => void;
   onGoalStyleSelected: (style: GoalStyle) => void;
-  onIndicatorStyleSelected: (style: IndicatorStyle) => void;
   onDropBall: () => void;
   onPreviewAnim: (anim: AnimKey) => void;
   onFpsCapToggle: () => void;
@@ -120,215 +118,249 @@ export class GameHUD {
           <button class="hud-btn" data-local-p="versus">2P Versus</button>
           <button class="hud-btn" data-local-p="coop">2P Co-op</button>
         </div>
-        <div class="btn-grid" id="arena-theme-row">
-          <button class="hud-btn active" data-arena="harbor">Pro Arena</button>
-          <button class="hud-btn" data-arena="rink">Glass Rink</button>
-          <button class="hud-btn" data-arena="open">Open Pitch</button>
-        </div>
-        <div class="btn-grid" id="goal-style-row" style="display:none;">
-          <button class="hud-btn" data-goal="hex">Hex Gate</button>
-          <button class="hud-btn" data-goal="cage">Steel Cage</button>
-          <button class="hud-btn active" data-goal="gate">Blast Gate</button>
-        </div>
-        <div class="section-title" style="margin-top:2px;">FLOOR SURFACE</div>
-        <div class="btn-row" id="floor-style-row" style="flex-wrap:wrap;">
-          ${FLOOR_STYLES.map(
-            (s) =>
-              `<button class="hud-btn${s.id === 'steel' ? ' active' : ''}" data-floor="${s.id}" style="flex:1 1 44%;">${s.label}</button>`,
-          ).join('')}
-        </div>
-        <div class="section-title" style="margin-top:2px;">SELECTED INDICATOR</div>
-        <div class="btn-row" id="indicator-style-row" style="flex-wrap:wrap;">
-          ${INDICATOR_STYLES.map(
-            (s) =>
-              `<button class="hud-btn${s.id === 'chevron' ? ' active' : ''}" data-ind="${s.id}" style="flex:1 1 44%;">${s.label}</button>`,
-          ).join('')}
+
+        <details class="hud-acc" open>
+          <summary>ARENA &amp; FLOOR</summary>
+          <div class="hud-acc-body">
+            <div class="btn-grid" id="arena-theme-row">
+              <button class="hud-btn active" data-arena="harbor">Pro Arena</button>
+              <button class="hud-btn" data-arena="rink">Glass Rink</button>
+              <button class="hud-btn" data-arena="open">Open Pitch</button>
+            </div>
+            <div class="btn-grid" id="goal-style-row" style="display:none;">
+              <button class="hud-btn" data-goal="hex">Hex Gate</button>
+              <button class="hud-btn" data-goal="cage">Steel Cage</button>
+              <button class="hud-btn active" data-goal="gate">Blast Gate</button>
+            </div>
+            <div class="btn-row" id="floor-style-row" style="flex-wrap:wrap;">
+              ${FLOOR_STYLES.map(
+                (s) =>
+                  `<button class="hud-btn${s.id === 'steel' ? ' active' : ''}" data-floor="${s.id}" style="flex:1 1 44%;">${s.label}</button>`,
+              ).join('')}
+            </div>
+          </div>
+        </details>
+
+        <div id="free-roam-tools" style="display:flex;flex-direction:column;gap:6px;">
+          <details class="hud-acc">
+            <summary>PREVIEW &amp; BALL</summary>
+            <div class="hud-acc-body">
+              <div class="btn-grid">
+                <button class="hud-btn" data-anim="idle">Idle</button>
+                <button class="hud-btn" data-anim="run">Run</button>
+                <button class="hud-btn" data-anim="throw">Throw</button>
+                <button class="hud-btn" data-anim="dive">Dive</button>
+                <button class="hud-btn" data-anim="knockdown">Fall</button>
+                <button class="hud-btn" data-anim="hit">Hit</button>
+              </div>
+              <button class="hud-btn" id="btn-drop-ball">Drop Ball Here</button>
+            </div>
+          </details>
+
+          <details class="hud-acc">
+            <summary>GROUND SMOG</summary>
+            <div class="hud-acc-body">
+              <div class="slider-row">
+                <div class="slider-head"><span>Density</span><span id="val-smoke-density"></span></div>
+                <input type="range" id="sl-smoke-density" min="0" max="1.4" step="0.05" value="${SMOG_DEFAULTS.density}" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><span>Drift Speed</span><span id="val-smoke-speed"></span></div>
+                <input type="range" id="sl-smoke-speed" min="0" max="3" step="0.1" value="${SMOG_DEFAULTS.speed}" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-head"><span>Smog Height</span><span id="val-smoke-height"></span></div>
+                <input type="range" id="sl-smoke-height" min="0.2" max="1.6" step="0.04" value="${SMOG_DEFAULTS.height}" />
+              </div>
+            </div>
+          </details>
         </div>
 
-        <div id="free-roam-tools" style="display:flex;flex-direction:column;gap:8px;">
-          <div class="section-title">PREVIEW ANIMATION</div>
-          <div class="btn-grid">
-            <button class="hud-btn" data-anim="idle">Idle</button>
-            <button class="hud-btn" data-anim="run">Run</button>
-            <button class="hud-btn" data-anim="throw">Throw</button>
-            <button class="hud-btn" data-anim="dive">Dive</button>
-            <button class="hud-btn" data-anim="knockdown">Fall</button>
-            <button class="hud-btn" data-anim="hit">Hit</button>
+        <details class="hud-acc">
+          <summary>GAMEPLAY DIALS</summary>
+          <div class="hud-acc-body">
+            <div class="slider-row">
+              <div class="slider-head"><span>Chip Kick (instant)</span><span id="val-chip-kick">25.0</span></div>
+              <input type="range" id="sl-chip-kick" min="0" max="40" step="0.5" value="25" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Chip Lift</span><span id="val-chip-lift">0</span></div>
+              <input type="range" id="sl-chip-lift" min="0" max="140" step="2" value="0" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Chip Height Cap</span><span id="val-chip-cap">4.5m</span></div>
+              <input type="range" id="sl-chip-cap" min="1.5" max="9" step="0.1" value="4.5" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Aftertouch Window</span><span id="val-at-window">1.00x</span></div>
+              <input type="range" id="sl-at-window" min="0.3" max="2.5" step="0.05" value="1.00" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Curve Strength</span><span id="val-curve">0.70x</span></div>
+              <input type="range" id="sl-curve" min="0" max="3" step="0.05" value="0.70" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Charge Move Speed</span><span id="val-charge-move">0.50x</span></div>
+              <input type="range" id="sl-charge-move" min="0.1" max="1" step="0.05" value="0.50" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Aim Turn Speed</span><span id="val-aim-turn">30</span></div>
+              <input type="range" id="sl-aim-turn" min="3" max="40" step="1" value="30" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Stick Dead Zone</span><span id="val-deadzone">0.18</span></div>
+              <input type="range" id="sl-deadzone" min="0.04" max="0.45" step="0.01" value="0.18" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Cam Look-Ahead</span><span id="val-cam-lead">1.00x</span></div>
+              <input type="range" id="sl-cam-lead" min="0" max="2.0" step="0.05" value="1.00" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Volley Power Boost</span><span id="val-volley-boost">1.22x</span></div>
+              <input type="range" id="sl-volley-boost" min="1.0" max="1.6" step="0.02" value="1.22" />
+            </div>
+            <button class="hud-btn active" id="btn-volley-smart" title="Smart auto-buffers volleys on incoming balls AND allows LT/Q override; toggle off for LT/Q-only">Volley: Smart + LT/Q</button>
           </div>
-          <button class="hud-btn" id="btn-drop-ball">Drop Ball Here</button>
+        </details>
 
-          <div class="section-title">GROUND SMOG</div>
-          <div class="slider-row">
-            <div class="slider-head"><span>Density</span><span id="val-smoke-density"></span></div>
-            <input type="range" id="sl-smoke-density" min="0" max="1.4" step="0.05" value="${SMOG_DEFAULTS.density}" />
+        <details class="hud-acc">
+          <summary>PLAY ONLINE</summary>
+          <div class="hud-acc-body">
+            <div class="btn-row">
+              <input class="hud-input" id="room-input" placeholder="ROOM CODE" value="BRUTAL" maxlength="16" />
+              <button class="hud-btn" id="btn-join-room" style="flex:0 0 auto;padding:5px 11px;">Join</button>
+            </div>
+            <div class="btn-row" id="team-row" style="display:none;">
+              <button class="hud-btn active" id="btn-team-blue">Blue Team</button>
+              <button class="hud-btn" id="btn-team-red">Red Team</button>
+              <button class="hud-btn" id="btn-copy-link">Copy Link</button>
+            </div>
+            <div class="room-status" id="room-status">Offline solo mode (bots active)</div>
           </div>
-          <div class="slider-row">
-            <div class="slider-head"><span>Drift Speed</span><span id="val-smoke-speed"></span></div>
-            <input type="range" id="sl-smoke-speed" min="0" max="3" step="0.1" value="${SMOG_DEFAULTS.speed}" />
-          </div>
-          <div class="slider-row">
-            <div class="slider-head"><span>Smog Height</span><span id="val-smoke-height"></span></div>
-            <input type="range" id="sl-smoke-height" min="0.2" max="1.6" step="0.04" value="${SMOG_DEFAULTS.height}" />
-          </div>
-        </div>
-
-        <div class="section-title" style="margin-top:4px;">GAMEPLAY DIALS</div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Chip Kick (instant)</span><span id="val-chip-kick">25.0</span></div>
-          <input type="range" id="sl-chip-kick" min="0" max="40" step="0.5" value="25" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Chip Lift</span><span id="val-chip-lift">0</span></div>
-          <input type="range" id="sl-chip-lift" min="0" max="140" step="2" value="0" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Chip Height Cap</span><span id="val-chip-cap">4.5m</span></div>
-          <input type="range" id="sl-chip-cap" min="1.5" max="9" step="0.1" value="4.5" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Aftertouch Window</span><span id="val-at-window">1.00x</span></div>
-          <input type="range" id="sl-at-window" min="0.3" max="2.5" step="0.05" value="1.00" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Curve Strength</span><span id="val-curve">0.70x</span></div>
-          <input type="range" id="sl-curve" min="0" max="3" step="0.05" value="0.70" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Charge Move Speed</span><span id="val-charge-move">0.50x</span></div>
-          <input type="range" id="sl-charge-move" min="0.1" max="1" step="0.05" value="0.50" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Aim Turn Speed</span><span id="val-aim-turn">30</span></div>
-          <input type="range" id="sl-aim-turn" min="3" max="40" step="1" value="30" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Stick Dead Zone</span><span id="val-deadzone">0.18</span></div>
-          <input type="range" id="sl-deadzone" min="0.04" max="0.45" step="0.01" value="0.18" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Cam Look-Ahead</span><span id="val-cam-lead">1.00x</span></div>
-          <input type="range" id="sl-cam-lead" min="0" max="2.0" step="0.05" value="1.00" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Volley Power Boost</span><span id="val-volley-boost">1.22x</span></div>
-          <input type="range" id="sl-volley-boost" min="1.0" max="1.6" step="0.02" value="1.22" />
-        </div>
-        <button class="hud-btn active" id="btn-volley-smart" title="Smart auto-buffers volleys on incoming balls AND allows LT/Q override; toggle off for LT/Q-only">Volley: Smart + LT/Q</button>
-
-        <div class="section-title" style="margin-top:4px;">PLAY ONLINE (ROOM LINK)</div>
-        <div class="btn-row">
-          <input class="hud-input" id="room-input" placeholder="ROOM CODE" value="BRUTAL" maxlength="16" />
-          <button class="hud-btn" id="btn-join-room" style="flex:0 0 auto;padding:5px 11px;">Join</button>
-        </div>
-        <div class="btn-row" id="team-row" style="display:none;">
-          <button class="hud-btn active" id="btn-team-blue">Blue Team</button>
-          <button class="hud-btn" id="btn-team-red">Red Team</button>
-          <button class="hud-btn" id="btn-copy-link">Copy Link</button>
-        </div>
-        <div class="room-status" id="room-status">Offline solo mode (bots active)</div>
+        </details>
       </div>
 
       <div class="hud-panel right-panel hud-hideable" id="right-panel">
-        <div class="section-title">GROUNDING &amp; AO (1-5)</div>
-        <div class="btn-row" id="grounding-toggles" style="flex-wrap:wrap;gap:4px;">
-          <button class="hud-btn active" data-ground-opt="keyShadow" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="1. Single 2048px directional pitch shadow on keyLight">1. Key Shadow</button>
-          <button class="hud-btn active" data-ground-opt="bootContact" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="2. Bone-tracked per-boot contact ovals, torso pool & ball shadow">2. Boot Contact</button>
-          <button class="hud-btn active" data-ground-opt="charAo" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="3. Zero-cost boot-sole & armor-underside shader AO">3. Char Ground AO</button>
-          <button class="hud-btn active" data-ground-opt="floorAo" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="4. Zero-cost analytic floor AO under walls, domes, players & ball">4. Floor Contact AO</button>
-          <button class="hud-btn active" data-ground-opt="footDust" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="5. Subtle sprint foot-plant & dive-slide scuff dust">5. Footstep Dust</button>
-          <button class="hud-btn" id="btn-ground-all" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="Toggle all 5 grounding effects off or on at once for A/B comparison">All OFF</button>
-        </div>
+        <details class="hud-acc" open style="border-top:none;padding-top:0;">
+          <summary>GROUNDING &amp; AO (1-5)</summary>
+          <div class="hud-acc-body">
+            <div class="btn-row" id="grounding-toggles" style="flex-wrap:wrap;gap:4px;">
+              <button class="hud-btn active" data-ground-opt="keyShadow" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="1. Single 2048px directional pitch shadow on keyLight">1. Key Shadow</button>
+              <button class="hud-btn active" data-ground-opt="bootContact" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="2. Bone-tracked per-boot contact ovals, torso pool & ball shadow">2. Boot Contact</button>
+              <button class="hud-btn active" data-ground-opt="charAo" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="3. Zero-cost boot-sole & armor-underside shader AO">3. Char Ground AO</button>
+              <button class="hud-btn active" data-ground-opt="floorAo" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="4. Zero-cost analytic floor AO under walls, domes, players & ball">4. Floor Contact AO</button>
+              <button class="hud-btn active" data-ground-opt="footDust" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="5. Subtle sprint foot-plant & dive-slide scuff dust">5. Footstep Dust</button>
+              <button class="hud-btn" id="btn-ground-all" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="Toggle all 5 grounding effects off or on at once for A/B comparison">All OFF</button>
+            </div>
+          </div>
+        </details>
 
-        <div class="section-title" style="margin-top:4px;">LIGHTING STUDIO</div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Ambient Fill</span><span id="val-ambient">0.90</span></div>
-          <input type="range" id="sl-ambient" min="0" max="2" step="0.05" value="0.90" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Key Light</span><span id="val-key">1.80</span></div>
-          <input type="range" id="sl-key" min="0" max="3" step="0.05" value="1.80" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Pitch Floods</span><span id="val-flood">520</span></div>
-          <input type="range" id="sl-flood" min="0" max="1200" step="10" value="520" />
-        </div>
+        <details class="hud-acc" open>
+          <summary>LIGHTING STUDIO</summary>
+          <div class="hud-acc-body">
+            <div class="slider-row">
+              <div class="slider-head"><span>Ambient Fill</span><span id="val-ambient">0.90</span></div>
+              <input type="range" id="sl-ambient" min="0" max="2" step="0.05" value="0.90" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Key Light</span><span id="val-key">1.80</span></div>
+              <input type="range" id="sl-key" min="0" max="3" step="0.05" value="1.80" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Pitch Floods</span><span id="val-flood">520</span></div>
+              <input type="range" id="sl-flood" min="0" max="1200" step="10" value="520" />
+            </div>
+          </div>
+        </details>
 
-        <div class="section-title" style="margin-top:4px;">BALL SPOTLIGHT</div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Ball Beam Power</span><span id="val-ball-spot">380</span></div>
-          <input type="range" id="sl-ball-spot" min="0" max="2200" step="20" value="380" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Ball Beam Cone</span><span id="val-ball-cone">20°</span></div>
-          <input type="range" id="sl-ball-cone" min="8" max="36" step="1" value="20" />
-        </div>
-        <div class="color-row">
-          <input type="color" id="ball-spot-color" value="#fff1dc" title="Custom Ball Spotlight Tint" />
-          <button class="swatch-btn active" data-spot-col="#fff1dc" style="background:#fff1dc;" title="Stadium White"></button>
-          <button class="swatch-btn" data-spot-col="#ff7a1a" style="background:#ff7a1a;" title="Amber Orange"></button>
-          <button class="swatch-btn" data-spot-col="#42c8ff" style="background:#42c8ff;" title="Ice Cyan"></button>
-          <button class="swatch-btn" data-spot-col="#ffb838" style="background:#ffb838;" title="Solar Gold"></button>
-          <button class="swatch-btn" data-spot-col="#ff4050" style="background:#ff4050;" title="Crimson"></button>
-          <button class="swatch-btn" data-spot-col="#b466ff" style="background:#b466ff;" title="Plasma Violet"></button>
-          <button class="hud-btn" id="btn-spot-team" style="padding:3px 6px;font-size:11px;">Team</button>
-        </div>
-        <button class="hud-btn active" id="btn-flood-track">Track Ball: ON</button>
+        <details class="hud-acc">
+          <summary>BALL SPOTLIGHT</summary>
+          <div class="hud-acc-body">
+            <div class="slider-row">
+              <div class="slider-head"><span>Ball Beam Power</span><span id="val-ball-spot">380</span></div>
+              <input type="range" id="sl-ball-spot" min="0" max="2200" step="20" value="380" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Ball Beam Cone</span><span id="val-ball-cone">20°</span></div>
+              <input type="range" id="sl-ball-cone" min="8" max="36" step="1" value="20" />
+            </div>
+            <div class="color-row">
+              <input type="color" id="ball-spot-color" value="#fff1dc" title="Custom Ball Spotlight Tint" />
+              <button class="swatch-btn active" data-spot-col="#fff1dc" style="background:#fff1dc;" title="Stadium White"></button>
+              <button class="swatch-btn" data-spot-col="#ff7a1a" style="background:#ff7a1a;" title="Amber Orange"></button>
+              <button class="swatch-btn" data-spot-col="#42c8ff" style="background:#42c8ff;" title="Ice Cyan"></button>
+              <button class="swatch-btn" data-spot-col="#ffb838" style="background:#ffb838;" title="Solar Gold"></button>
+              <button class="swatch-btn" data-spot-col="#ff4050" style="background:#ff4050;" title="Crimson"></button>
+              <button class="swatch-btn" data-spot-col="#b466ff" style="background:#b466ff;" title="Plasma Violet"></button>
+              <button class="hud-btn" id="btn-spot-team" style="padding:3px 6px;font-size:11px;">Team</button>
+            </div>
+            <button class="hud-btn active" id="btn-flood-track">Track Ball: ON</button>
+          </div>
+        </details>
 
-        <div class="section-title" style="margin-top:4px;">STEEL DECK (POM)</div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Tile Gap / Padding</span><span id="val-tile-gap"></span></div>
-          <input type="range" id="sl-tile-gap" min="0.8" max="12.0" step="0.2" value="${STEEL_DEFAULTS.tileGap}" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Floor Depth (POM)</span><span id="val-pom"></span></div>
-          <input type="range" id="sl-pom" min="0" max="0.16" step="0.005" value="${STEEL_DEFAULTS.pomDepth}" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Bevel Sharpness</span><span id="val-bevel"></span></div>
-          <input type="range" id="sl-bevel" min="0" max="3.0" step="0.05" value="${STEEL_DEFAULTS.bevel}" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Trench Darkness</span><span id="val-ao"></span></div>
-          <input type="range" id="sl-ao" min="0" max="1.0" step="0.05" value="${STEEL_DEFAULTS.cavityAo}" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Floor Roughness</span><span id="val-rough"></span></div>
-          <input type="range" id="sl-rough" min="0.20" max="2.20" step="0.05" value="${STEEL_DEFAULTS.roughScale}" />
-        </div>
+        <details class="hud-acc">
+          <summary>FLOOR MATERIAL</summary>
+          <div class="hud-acc-body">
+            <div class="slider-row">
+              <div class="slider-head"><span>Floor Roughness</span><span id="val-rough"></span></div>
+              <input type="range" id="sl-rough" min="0.20" max="2.20" step="0.05" value="${STEEL_DEFAULTS.roughScale}" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Tile Gap / Padding</span><span id="val-tile-gap"></span></div>
+              <input type="range" id="sl-tile-gap" min="0.8" max="12.0" step="0.2" value="${STEEL_DEFAULTS.tileGap}" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Floor Depth (POM)</span><span id="val-pom"></span></div>
+              <input type="range" id="sl-pom" min="0" max="0.16" step="0.005" value="${STEEL_DEFAULTS.pomDepth}" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Bevel Sharpness</span><span id="val-bevel"></span></div>
+              <input type="range" id="sl-bevel" min="0" max="3.0" step="0.05" value="${STEEL_DEFAULTS.bevel}" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Trench Darkness</span><span id="val-ao"></span></div>
+              <input type="range" id="sl-ao" min="0" max="1.0" step="0.05" value="${STEEL_DEFAULTS.cavityAo}" />
+            </div>
+          </div>
+        </details>
 
-        <div class="section-title" style="margin-top:4px;">DECK DETAIL</div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Panel Variety</span><span id="val-variety">0.65</span></div>
-          <input type="range" id="sl-variety" min="0" max="1" step="0.05" value="0.65" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Panel Tint Variation</span><span id="val-tint-var">0.60</span></div>
-          <input type="range" id="sl-tint-var" min="0" max="1" step="0.05" value="0.60" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Grime</span><span id="val-grime">0.40</span></div>
-          <input type="range" id="sl-grime" min="0" max="1" step="0.05" value="0.40" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Grime Opacity</span><span id="val-grime-opacity">0.80</span></div>
-          <input type="range" id="sl-grime-opacity" min="0" max="1.6" step="0.05" value="0.80" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Grime Patch Size</span><span id="val-grime-scale">9.5m</span></div>
-          <input type="range" id="sl-grime-scale" min="2" max="30" step="0.5" value="9.5" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Scuff Decals</span><span id="val-decals">12</span></div>
-          <input type="range" id="sl-decals" min="0" max="80" step="1" value="12" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Scuff Opacity</span><span id="val-decal-opacity">0.30</span></div>
-          <input type="range" id="sl-decal-opacity" min="0" max="1" step="0.05" value="0.30" />
-        </div>
-        <div class="slider-row">
-          <div class="slider-head"><span>Bolt Heads</span><span id="val-bolts">0.50x</span></div>
-          <input type="range" id="sl-bolts" min="0" max="1.6" step="0.05" value="0.50" />
-        </div>
+        <details class="hud-acc">
+          <summary>DECK DETAIL</summary>
+          <div class="hud-acc-body">
+            <div class="slider-row">
+              <div class="slider-head"><span>Panel Variety</span><span id="val-variety">0.65</span></div>
+              <input type="range" id="sl-variety" min="0" max="1" step="0.05" value="0.65" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Panel Tint Variation</span><span id="val-tint-var">0.60</span></div>
+              <input type="range" id="sl-tint-var" min="0" max="1" step="0.05" value="0.60" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Grime</span><span id="val-grime">0.40</span></div>
+              <input type="range" id="sl-grime" min="0" max="1" step="0.05" value="0.40" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Grime Opacity</span><span id="val-grime-opacity">0.80</span></div>
+              <input type="range" id="sl-grime-opacity" min="0" max="1.6" step="0.05" value="0.80" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Grime Patch Size</span><span id="val-grime-scale">9.5m</span></div>
+              <input type="range" id="sl-grime-scale" min="2" max="30" step="0.5" value="9.5" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Scuff Decals</span><span id="val-decals">12</span></div>
+              <input type="range" id="sl-decals" min="0" max="80" step="1" value="12" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Scuff Opacity</span><span id="val-decal-opacity">0.30</span></div>
+              <input type="range" id="sl-decal-opacity" min="0" max="1" step="0.05" value="0.30" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Bolt Heads</span><span id="val-bolts">0.50x</span></div>
+              <input type="range" id="sl-bolts" min="0" max="1.6" step="0.05" value="0.50" />
+            </div>
+          </div>
+        </details>
       </div>
 
       <div class="banner" id="banner"></div>
@@ -415,14 +447,6 @@ export class GameHUD {
       });
     });
 
-    const indBtns = this.root.querySelectorAll<HTMLButtonElement>('[data-ind]');
-    indBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        indBtns.forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        cb.onIndicatorStyleSelected(btn.dataset.ind as IndicatorStyle);
-      });
-    });
     this.root.querySelector('#btn-drop-ball')!.addEventListener('click', () => cb.onDropBall());
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-anim]').forEach((btn) => {

@@ -156,9 +156,6 @@ async function bootstrap(): Promise<void> {
     onGoalStyleSelected: (style) => {
       arena.setGoalStyle(style);
     },
-    onIndicatorStyleSelected: (style) => {
-      indicatorStyle = style;
-    },
     onDropBall: () => {
       if (isGuest()) roomClient.sendDropBall();
       else localSim.dropBallNearClient('local');
