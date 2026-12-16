@@ -61,6 +61,7 @@ interface DomeVisual {
 
 interface SparkParticle {
   mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
   vx: number;
   vy: number;
   vz: number;
@@ -113,10 +114,18 @@ export class ArenaScene {
   private ballShadowMesh!: THREE.Mesh;
   private ballShadowStrength = uniform(0.75);
   private footDustEnabled = true;
-  private footDust: FootDustPuff[] = [];
+  private footDustPool: FootDustPuff[] = [];
+  private dustCursor = 0;
   private dustGeo = new THREE.PlaneGeometry(1, 1);
-  private sparks: SparkParticle[] = [];
+  private sparkPool: SparkParticle[] = [];
+  private sparkCursor = 0;
   private sparkGeo = new THREE.BoxGeometry(0.05, 0.05, 0.16);
+  private readonly tmpAxis = new THREE.Vector3();
+  private readonly tmpBallPos = new THREE.Vector3();
+  private readonly tmpZeroVec = new THREE.Vector3(0, 0, 0);
+  private readonly tmpTeamColBlue = new THREE.Color('#3db8ff');
+  private readonly tmpTeamColRed = new THREE.Color('#ff3d4a');
+  private readonly tmpTeamColNeutral = new THREE.Color('#ffbe48');
   private trailPositions: THREE.Vector3[] = [];
   private trailMat: THREE.LineBasicMaterial;
   private spinSparkAccum = 0;
@@ -272,6 +281,45 @@ export class ArenaScene {
     this.trailLine = new THREE.Line(trailGeo, this.trailMat);
     this.trailLine.frustumCulled = false;
     this.group.add(this.trailLine);
+
+    // 9. Zero-allocation pre-allocated WebGPU particle pools (no runtime Mesh/Material/GPUBuffer churn!)
+    this.initParticlePools();
+  }
+
+  private initParticlePools(): void {
+    const SPARK_POOL_SIZE = 72;
+    for (let i = 0; i < SPARK_POOL_SIZE; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffcc55,
+        blending: THREE.AdditiveBlending,
+        transparent: true,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.sparkGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.sparkPool.push({ mesh, mat, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.6 });
+    }
+
+    const DUST_POOL_SIZE = 40;
+    for (let i = 0; i < DUST_POOL_SIZE; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.smokeTex,
+        color: 0xaec4dc,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        fog: false,
+      });
+      const mesh = new THREE.Mesh(this.dustGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.renderOrder = 3;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.footDustPool.push({ mesh, mat, vx: 0, vz: 0, life: 0, maxLife: 0.3, baseScale: 0.4 });
+    }
   }
 
   private buildWallsAndGoals(): void {
@@ -580,61 +628,48 @@ export class ArenaScene {
   }
 
   spawnSparks(x: number, y: number, z: number, count: number, colorHex: number, speed = 8.5): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      blending: THREE.AdditiveBlending,
-      transparent: true,
-    });
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(this.sparkGeo, mat);
-      m.position.set(x, y, z);
+    const poolLen = this.sparkPool.length;
+    if (poolLen === 0) return;
+    const n = Math.min(count, poolLen);
+    for (let i = 0; i < n; i++) {
+      const sp = this.sparkPool[this.sparkCursor];
+      this.sparkCursor = (this.sparkCursor + 1) % poolLen;
+      sp.mat.color.setHex(colorHex);
+      sp.mesh.position.set(x, y, z);
+      sp.mesh.scale.setScalar(1);
+      sp.mesh.visible = true;
       const a = Math.random() * Math.PI * 2;
       const spd = (0.35 + Math.random() * 0.85) * speed;
-      this.group.add(m);
-      this.sparks.push({
-        mesh: m,
-        vx: Math.cos(a) * spd,
-        vy: 1.8 + Math.random() * 5.2,
-        vz: Math.sin(a) * spd,
-        life: 0.25 + Math.random() * 0.35,
-        maxLife: 0.6,
-      });
+      sp.vx = Math.cos(a) * spd;
+      sp.vy = 1.8 + Math.random() * 5.2;
+      sp.vz = Math.sin(a) * spd;
+      sp.maxLife = 0.25 + Math.random() * 0.35;
+      sp.life = sp.maxLife;
     }
   }
 
   spawnFootDust(x: number, z: number, vx = 0, vz = 0, scale = 0.42, count = 2): void {
-    if (!this.footDustEnabled || this.footDust.length > 48) return;
+    if (!this.footDustEnabled) return;
+    const poolLen = this.footDustPool.length;
+    if (poolLen === 0) return;
     for (let i = 0; i < count; i++) {
-      const mat = new THREE.MeshBasicMaterial({
-        map: this.smokeTex,
-        color: 0xaec4dc,
-        transparent: true,
-        opacity: 0.22,
-        depthWrite: false,
-        fog: false,
-      });
-      const mesh = new THREE.Mesh(this.dustGeo, mat);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.rotation.z = Math.random() * Math.PI * 2;
+      const fp = this.footDustPool[this.dustCursor];
+      this.dustCursor = (this.dustCursor + 1) % poolLen;
       const jitterX = (Math.random() - 0.5) * 0.14;
       const jitterZ = (Math.random() - 0.5) * 0.14;
       const s = scale * (0.75 + Math.random() * 0.45);
-      mesh.position.set(x + jitterX, 0.025 + Math.random() * 0.02, z + jitterZ);
-      mesh.scale.set(s, s, 1);
-      mesh.renderOrder = 3;
-      this.group.add(mesh);
+      fp.mesh.rotation.z = Math.random() * Math.PI * 2;
+      fp.mesh.position.set(x + jitterX, 0.025 + Math.random() * 0.02, z + jitterZ);
+      fp.mesh.scale.set(s, s, 1);
+      fp.mat.opacity = 0.22;
+      fp.mesh.visible = true;
       const a = Math.random() * Math.PI * 2;
       const spread = 0.4 + Math.random() * 0.65;
-      const maxLife = 0.24 + Math.random() * 0.14;
-      this.footDust.push({
-        mesh,
-        mat,
-        vx: vx * 0.22 + Math.cos(a) * spread,
-        vz: vz * 0.22 + Math.sin(a) * spread,
-        life: maxLife,
-        maxLife,
-        baseScale: s,
-      });
+      fp.vx = vx * 0.22 + Math.cos(a) * spread;
+      fp.vz = vz * 0.22 + Math.sin(a) * spread;
+      fp.maxLife = 0.24 + Math.random() * 0.14;
+      fp.life = fp.maxLife;
+      fp.baseScale = s;
     }
   }
 
@@ -666,8 +701,8 @@ export class ArenaScene {
     const hSpd = Math.hypot(ball.vx, ball.vz);
     const spinMag = Math.min(1, Math.abs(ball.aftertouchSpin));
     if (ball.carrierId < 0 && hSpd > 0.2) {
-      const axis = new THREE.Vector3(ball.vz, 0, -ball.vx).normalize();
-      this.ballMesh.rotateOnWorldAxis(axis, (hSpd / BALL_RADIUS) * dt);
+      this.tmpAxis.set(ball.vz, 0, -ball.vx).normalize();
+      this.ballMesh.rotateOnWorldAxis(this.tmpAxis, (hSpd / BALL_RADIUS) * dt);
       if (spinMag > 0.04) {
         this.ballMesh.rotateY(-ball.aftertouchSpin * 28.0 * dt);
       }
@@ -712,11 +747,11 @@ export class ArenaScene {
     }
 
     // Pitch floodlights remain anchored across North/Center/South while the Hero Ball Spotlight locks 100% onto the ball!
-    const ballPos = new THREE.Vector3(ball.x, 0, ball.z);
+    this.tmpBallPos.set(ball.x, 0, ball.z);
     if (this.floodTrackBall) {
-      this.ballSpotCur.lerp(ballPos, Math.min(1, dt * 10.0));
+      this.ballSpotCur.lerp(this.tmpBallPos, Math.min(1, dt * 10.0));
     } else {
-      this.ballSpotCur.lerp(new THREE.Vector3(0, 0, 0), Math.min(1, dt * 5.0));
+      this.ballSpotCur.lerp(this.tmpZeroVec, Math.min(1, dt * 5.0));
     }
     this.ballSpotTarget.position.copy(this.ballSpotCur);
     this.ballSpotTarget.updateMatrixWorld();
@@ -724,10 +759,10 @@ export class ArenaScene {
     if (this.ballSpotTeamAuto) {
       const targetCol =
         ball.lastTouchTeam === 0
-          ? new THREE.Color('#3db8ff')
+          ? this.tmpTeamColBlue
           : ball.lastTouchTeam === 1
-            ? new THREE.Color('#ff3d4a')
-            : new THREE.Color('#ffbe48');
+            ? this.tmpTeamColRed
+            : this.tmpTeamColNeutral;
       this.ballSpot.color.lerp(targetCol, Math.min(1, dt * 7.0));
     } else {
       this.ballSpot.color.lerp(this.ballSpotBaseColor, Math.min(1, dt * 10.0));
@@ -793,31 +828,31 @@ export class ArenaScene {
       }
     }
 
-    // Step active spark particles
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
-      const sp = this.sparks[i];
+    // Step pooled spark particles (zero allocations, zero WebGPU buffer churn)
+    for (let i = 0; i < this.sparkPool.length; i++) {
+      const sp = this.sparkPool[i];
+      if (sp.life <= 0) continue;
       sp.life -= dt;
       if (sp.life <= 0) {
-        this.group.remove(sp.mesh);
-        this.sparks.splice(i, 1);
+        sp.life = 0;
+        sp.mesh.visible = false;
         continue;
       }
       sp.vy -= 18 * dt;
       sp.mesh.position.x += sp.vx * dt;
       sp.mesh.position.y = Math.max(0.03, sp.mesh.position.y + sp.vy * dt);
       sp.mesh.position.z += sp.vz * dt;
-      const s = sp.life / sp.maxLife;
-      sp.mesh.scale.setScalar(s);
+      sp.mesh.scale.setScalar(sp.life / sp.maxLife);
     }
 
-    // Step subtle footstep / dive-slide dust puffs
-    for (let i = this.footDust.length - 1; i >= 0; i--) {
-      const fp = this.footDust[i];
+    // Step pooled footstep / dive-slide dust puffs
+    for (let i = 0; i < this.footDustPool.length; i++) {
+      const fp = this.footDustPool[i];
+      if (fp.life <= 0) continue;
       fp.life -= dt;
       if (fp.life <= 0) {
-        this.group.remove(fp.mesh);
-        fp.mat.dispose();
-        this.footDust.splice(i, 1);
+        fp.life = 0;
+        fp.mesh.visible = false;
         continue;
       }
       const t = 1 - fp.life / fp.maxLife;
@@ -884,11 +919,10 @@ export class ArenaScene {
   setFootDustEnabled(enabled: boolean): void {
     this.footDustEnabled = enabled;
     if (!enabled) {
-      for (const fp of this.footDust) {
-        this.group.remove(fp.mesh);
-        fp.mat.dispose();
+      for (const fp of this.footDustPool) {
+        fp.life = 0;
+        fp.mesh.visible = false;
       }
-      this.footDust.length = 0;
     }
   }
 

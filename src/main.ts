@@ -415,7 +415,18 @@ async function bootstrap(): Promise<void> {
   const ballVelVec = new THREE.Vector3();
   const humanPosVec = new THREE.Vector3();
   const human2PosVec = new THREE.Vector3();
+  const mouseNdcVec = new THREE.Vector2();
   const camHumans: THREE.Vector3[] = [];
+
+  // Surface any WebGPU device loss or uncaptured GPU error directly in the HUD instead of freezing silently
+  renderer.onDeviceLost = (info) => {
+    console.error('[WebGPU Device Lost]', info);
+    hud.showBanner(`GPU RESET (${info.reason || 'device lost'}) — PRESS F5`, '#ff5252', 10.0);
+  };
+  const gpuDevice = (renderer.backend as { device?: GPUDevice })?.device;
+  gpuDevice?.addEventListener('uncapturederror', (ev) => {
+    console.error('[WebGPU Uncaptured Error]', (ev as GPUUncapturedErrorEvent).error);
+  });
 
   // ---- Multi-Gamepad support (Xbox / PlayStation / standard Chrome pads) ----
   // Left stick: move & aftertouch. A/Cross or RT: shoot / pass / tackle. X/Square, LB or RB: switch player.
@@ -538,7 +549,8 @@ async function bootstrap(): Promise<void> {
     let aimWorldZ = 0;
     const aimFromTarget = useMouseAim && !cameraRig.isOrbiting();
     if (aimFromTarget) {
-      raycaster.setFromCamera(new THREE.Vector2(mouseNdcX, mouseNdcY), cameraRig.camera);
+      mouseNdcVec.set(mouseNdcX, mouseNdcY);
+      raycaster.setFromCamera(mouseNdcVec, cameraRig.camera);
       if (raycaster.ray.intersectPlane(aimPlane, aimHit)) {
         aimWorldX = aimHit.x;
         aimWorldZ = aimHit.z;
@@ -609,7 +621,7 @@ async function bootstrap(): Promise<void> {
       fpsWindowStart = now;
       fpsFrames = 0;
     }
-    const rawDt = Math.min(0.05, (now - lastTime) / 1000);
+    const rawDt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000));
     lastTime = now;
 
     // Brief crunchy hit-stop on tackles (visual feel!)
@@ -652,7 +664,7 @@ async function bootstrap(): Promise<void> {
         pendingOnlineEvents = [];
       }
     } else {
-      accumulator += dt;
+      accumulator = Math.min(accumulator + dt, FIXED_DT * 4);
       while (accumulator >= FIXED_DT) {
         prevSnap = latestSnap;
         const { p1, p2 } = buildLocalInputs();

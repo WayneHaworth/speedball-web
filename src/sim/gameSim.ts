@@ -86,8 +86,9 @@ export function updateChargeAim(p: PlayerState, dt: number, inp: HumanInput, mx:
   const cur = Math.atan2(p.aimZ, p.aimX);
   const tgt = Math.atan2(mz / ml, mx / ml);
   let diff = tgt - cur;
-  while (diff > Math.PI) diff -= Math.PI * 2;
-  while (diff < -Math.PI) diff += Math.PI * 2;
+  if (!Number.isFinite(diff)) return;
+  const twoPi = Math.PI * 2;
+  diff = ((((diff + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
   const maxStep = TUNING.aimTurnRate * dt;
   const ang = cur + Math.max(-maxStep, Math.min(maxStep, diff));
   p.aimX = Math.cos(ang);
