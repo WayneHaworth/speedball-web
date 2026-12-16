@@ -491,14 +491,9 @@ export class DeckFloor {
     );
     albedo = mix(albedo, albedo.mul(vec3(0.8, 0.82, 0.86)), wearPatina);
 
-    // Subtle hairline geometric court graphic in center circle (concentric ring + crisp diamond + cardinal ticks)
+    // Clean, minimal pro-court center graphic: single subtle inner ring framing the kickoff spot
     const rCenter = length(p);
-    const innerRing = aa(abs(rCenter.sub(3.05)).sub(0.03));
-    const diamondD = abs(p.x).add(abs(p.y)).mul(0.70710678); // L1 diamond rotated 45 deg
-    const centerDiamond = aa(abs(diamondD.sub(2.15)).sub(0.028)).mul(m.centerCircleFill);
-    const crossTickX = aa(max(abs(p.y).sub(0.026), abs(abs(p.x).sub(3.82)).sub(0.65)));
-    const crossTickZ = aa(max(abs(p.x).sub(0.026), abs(abs(p.y).sub(3.82)).sub(0.65)));
-    const centerGraphic = max(max(innerRing, centerDiamond), max(crossTickX, crossTickZ)).mul(0.28);
+    const centerGraphic = aa(abs(rCenter.sub(1.55)).sub(0.032)).mul(0.24);
 
     // Subtle hairline longitudinal lane guides at |x| = 6.8 (aligned with crease widths)
     const laneGuide = aa(abs(abs(p.x).sub(6.8)).sub(0.025))
