@@ -13,7 +13,7 @@ export interface HumanInput {
   /** World-space movement vector (already rotated by player's camera yaw) */
   moveX: number;
   moveZ: number;
-  /** Raw keyboard steer input (-1..1) for fine aim sweep when not using mouse aim */
+  /** Raw keyboard axes (-1..1). Kept for network compatibility; no longer used for aiming. */
   steerX: number;
   steerZ: number;
   primaryHeld: boolean;

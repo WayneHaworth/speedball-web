@@ -6,7 +6,7 @@ import { ArenaScene } from './render/arenaScene.ts';
 import { CameraRig } from './render/cameraRig.ts';
 import { loadCharacterAssets, PlayerRigView } from './render/characterRig.ts';
 import { ROSTER_4V4 } from './sim/constants.ts';
-import { GameSim, predictLocalPlayerStep } from './sim/gameSim.ts';
+import { GameSim, predictLocalPlayerStep, TUNING } from './sim/gameSim.ts';
 import type { HumanInput, PlayerState, SimSnapshot } from './sim/types.ts';
 import { GameHUD } from './ui/hud.ts';
 
@@ -38,6 +38,7 @@ async function bootstrap(): Promise<void> {
 
   const backendName = (renderer.backend as { isWebGPUBackend?: boolean })?.isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 
+  let padDeadzone = 0.18;
   const localSim = new GameSim();
   localSim.addHuman('local', 0);
 
@@ -161,6 +162,10 @@ async function bootstrap(): Promise<void> {
       if (key === 'density') arena.smokeDensity = val;
       else if (key === 'speed') arena.smokeSpeed = val;
       else if (key === 'height') arena.smokeHeight = val;
+    },
+    onTuningChange: (key, val) => {
+      if (key === 'deadzone') padDeadzone = val;
+      else TUNING[key] = val;
     },
     onJoinRoom: (code) => roomClient.connect(code),
     onLeaveRoom: () => {
@@ -346,9 +351,74 @@ async function bootstrap(): Promise<void> {
   const ballVelVec = new THREE.Vector3();
   const humanPosVec = new THREE.Vector3();
 
+  // ---- Gamepad (standard mapping: Xbox / PlayStation / most pads in Chrome) ----
+  // Left stick: move (analog).  A/Cross or RT: shoot / pass / tackle (hold to charge).
+  // X/Square, LB or RB: switch player.  (Right stick deliberately unused: one-stick play keeps it fast.)
+  // (padDeadzone is declared near the top of bootstrap so the HUD dial can change it)
+  const prevPadButtons: boolean[] = [];
+  const readStick = (x: number, y: number): [number, number] => {
+    const m = Math.hypot(x, y);
+    if (m < padDeadzone) return [0, 0];
+    const scaled = Math.min(1, (m - padDeadzone) / (1 - padDeadzone));
+    return [(x / m) * scaled, (y / m) * scaled];
+  };
+  let lastActivePadIndex = -1;
+  let announcedPadIndex = -1;
+  window.addEventListener('gamepadconnected', (e) => {
+    console.info('[pad] connected:', e.gamepad.index, e.gamepad.id, e.gamepad.mapping || '(non-standard mapping)');
+  });
+  function pollGamepad(): { lx: number; ly: number; primary: boolean } | null {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    // Other HID devices (racing wheels, pedals, flight sticks) also appear as gamepads, often in slot 0,
+    // and their resting axes can read as a full stick push. Prefer a pad with the browser's "standard"
+    // controller layout; otherwise use whichever device last had a button pressed.
+    let gp: Gamepad | null = null;
+    for (const p of pads) {
+      if (!p || !p.connected) continue;
+      if (p.buttons.some((b) => b.pressed)) lastActivePadIndex = p.index;
+      if (!gp && p.mapping === 'standard') gp = p;
+    }
+    if (!gp && lastActivePadIndex >= 0) {
+      const p = pads[lastActivePadIndex];
+      if (p && p.connected) gp = p;
+    }
+    if (!gp) return null;
+    if (gp.index !== announcedPadIndex) {
+      announcedPadIndex = gp.index;
+      hud.showBanner('CONTROLLER READY', '#59e0ff', 1.2);
+      console.info('[pad] using', gp.index, gp.id, gp.mapping || '(non-standard mapping)');
+    }
+    const pressed = (i: number) => !!gp!.buttons[i]?.pressed;
+    const edge = (i: number) => {
+      const now = pressed(i);
+      const was = prevPadButtons[i] ?? false;
+      prevPadButtons[i] = now;
+      return now && !was;
+    };
+    const shootA = edge(0);
+    const shootRT = edge(7);
+    if (shootA || shootRT) {
+      primaryJustPressed = true;
+      primaryPressSeq++;
+    }
+    const swX = edge(2);
+    const swLB = edge(4);
+    const swRB = edge(5);
+    if (swX || swLB || swRB) {
+      switchJustPressed = true;
+      switchPressSeq++;
+    }
+    const [lx, ly] = readStick(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
+    return { lx, ly, primary: pressed(0) || pressed(7) };
+  }
+
   function buildCurrentInput(): HumanInput {
-    const ix = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-    const iz = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
+    const pad = pollGamepad();
+    const kx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    const kz = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
+    // Stick down = +1, same convention as the S key
+    const ix = Math.max(-1, Math.min(1, kx + (pad?.lx ?? 0)));
+    const iz = Math.max(-1, Math.min(1, kz + (pad?.ly ?? 0)));
     const fwd = cameraRig.getForwardXZ();
     const right = cameraRig.getRightXZ();
     const moveX = right.x * ix + fwd.x * -iz;
@@ -356,7 +426,8 @@ async function bootstrap(): Promise<void> {
 
     let aimWorldX = 0;
     let aimWorldZ = 0;
-    if (useMouseAim && !cameraRig.isOrbiting()) {
+    const aimFromTarget = useMouseAim && !cameraRig.isOrbiting();
+    if (aimFromTarget) {
       raycaster.setFromCamera(new THREE.Vector2(mouseNdcX, mouseNdcY), cameraRig.camera);
       if (raycaster.ray.intersectPlane(aimPlane, aimHit)) {
         aimWorldX = aimHit.x;
@@ -372,10 +443,10 @@ async function bootstrap(): Promise<void> {
       moveZ,
       steerX: ix,
       steerZ: iz,
-      primaryHeld: keys.has('Space'),
+      primaryHeld: keys.has('Space') || !!pad?.primary,
       primaryJustPressed,
       switchJustPressed,
-      useMouseAim: useMouseAim && !cameraRig.isOrbiting(),
+      useMouseAim: aimFromTarget,
       aimWorldX,
       aimWorldZ,
     };

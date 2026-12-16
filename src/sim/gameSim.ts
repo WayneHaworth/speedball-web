@@ -40,6 +40,56 @@ function moveToward(cur: number, target: number, maxDelta: number): number {
   return cur + Math.sign(target - cur) * maxDelta;
 }
 
+/**
+ * Live-tunable gameplay feel (driven by the GAMEPLAY DIALS sliders in the HUD).
+ * - chargeMoveScale: speed multiplier while charging a throw
+ * - aimTurnRate: rad/s the throw aim swings toward the stick while charging
+ * - chipKick: instant upward velocity on the first frame of pull-back (makes the loft respond immediately)
+ * - chipLift: sustained upward accel while still pulling back (gravity is 28, so > 28 genuinely climbs)
+ * - chipCeiling: chips stop climbing at this height (crossbar 3.2; outfield catch height ~1.9)
+ * - aftertouchWindow: multiplier on how long after release aftertouch stays active
+ * - curveStrength: multiplier on sideways aftertouch bend
+ */
+export const TUNING = {
+  chargeMoveScale: 0.5,
+  aimTurnRate: 30.0,
+  chipKick: 25.0,
+  chipLift: 0.0,
+  chipCeiling: 4.5,
+  aftertouchWindow: 1.0,
+  curveStrength: 0.7,
+};
+
+/**
+ * Shared aim update while a human is charging a throw (used by both the authoritative sim and
+ * client-side prediction so they never disagree). Movement stays normal camera-relative; the aim
+ * follows the cursor (mouse aim) or swings quickly toward the held movement direction (keyboard).
+ * With no movement input the aim holds where it is.
+ */
+export function updateChargeAim(p: PlayerState, dt: number, inp: HumanInput, mx: number, mz: number): void {
+  if (inp.useMouseAim) {
+    const tx = inp.aimWorldX - p.x;
+    const tz = inp.aimWorldZ - p.z;
+    const tl = Math.hypot(tx, tz);
+    if (tl > 0.25) {
+      p.aimX = tx / tl;
+      p.aimZ = tz / tl;
+    }
+    return;
+  }
+  const ml = Math.hypot(mx, mz);
+  if (ml < 0.25) return;
+  const cur = Math.atan2(p.aimZ, p.aimX);
+  const tgt = Math.atan2(mz / ml, mx / ml);
+  let diff = tgt - cur;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  const maxStep = TUNING.aimTurnRate * dt;
+  const ang = cur + Math.max(-maxStep, Math.min(maxStep, diff));
+  p.aimX = Math.cos(ang);
+  p.aimZ = Math.sin(ang);
+}
+
 function lerpAngle(a: number, b: number, t: number): number {
   let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
   if (diff < -Math.PI) diff += Math.PI * 2;
@@ -212,8 +262,9 @@ export function predictLocalPlayerStep(
           p.isCharging = true;
           p.chargeRatio = 0;
           if (mlen > 0.25) {
-            p.aimX = mx / mlen;
-            p.aimZ = mz / mlen;
+            const ml = Math.hypot(mx, mz);
+            p.aimX = mx / ml;
+            p.aimZ = mz / ml;
           } else {
             p.aimX = p.facingX;
             p.aimZ = p.facingZ;
@@ -221,31 +272,9 @@ export function predictLocalPlayerStep(
         }
         p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
 
-        if (inp.useMouseAim) {
-          const tx = inp.aimWorldX - p.x;
-          const tz = inp.aimWorldZ - p.z;
-          const tl = Math.hypot(tx, tz);
-          if (tl > 0.25) {
-            p.aimX = tx / tl;
-            p.aimZ = tz / tl;
-          }
-          desiredX = mx;
-          desiredZ = mz;
-        } else {
-          const turnRate = 2.15;
-          if (Math.abs(inp.steerX) > 0.05) {
-            const ang = -inp.steerX * turnRate * dt;
-            const c = Math.cos(ang);
-            const s = Math.sin(ang);
-            const nx = p.aimX * c + p.aimZ * s;
-            const nz = -p.aimX * s + p.aimZ * c;
-            const nl = Math.hypot(nx, nz) || 1;
-            p.aimX = nx / nl;
-            p.aimZ = nz / nl;
-          }
-          desiredX = p.aimX * (-inp.steerZ * 0.45);
-          desiredZ = p.aimZ * (-inp.steerZ * 0.45);
-        }
+        updateChargeAim(p, dt, inp, mx, mz);
+        desiredX = mx;
+        desiredZ = mz;
       } else if (p.isCharging) {
         p.isCharging = false;
         p.chargeRatio = 0;
@@ -278,7 +307,7 @@ export function predictLocalPlayerStep(
     }
 
     let maxSpd = hasBall ? stats.carrySpeed : stats.moveSpeed;
-    if (p.isCharging) maxSpd *= 0.68;
+    if (p.isCharging) maxSpd *= TUNING.chargeMoveScale;
     p.vx = moveToward(p.vx, desiredX * maxSpd, stats.accel * dt);
     p.vz = moveToward(p.vz, desiredZ * maxSpd, stats.accel * dt);
   }
@@ -345,6 +374,7 @@ export class GameSim {
   private aftertouchMaxTime = 0;
   private aftertouchCurveRate = 0;
   private aftertouchPower = 0;
+  private aftertouchChipped = false;
 
   ball: BallState = {
     x: 0,
@@ -472,6 +502,7 @@ export class GameSim {
     this.aftertouchMaxTime = 0;
     this.aftertouchCurveRate = 0;
     this.aftertouchPower = 0;
+    this.aftertouchChipped = false;
     this.ball.aftertouchTimer = 0;
   }
 
@@ -916,7 +947,7 @@ export class GameSim {
       }
 
       let maxSpd = hasBall ? stats.carrySpeed : stats.moveSpeed;
-      if (p.isCharging) maxSpd *= 0.68;
+      if (p.isCharging) maxSpd *= TUNING.chargeMoveScale;
       p.vx = moveToward(p.vx, desiredX * maxSpd, stats.accel * dt);
       p.vz = moveToward(p.vz, desiredZ * maxSpd, stats.accel * dt);
     }
@@ -1075,8 +1106,9 @@ export class GameSim {
           p.isCharging = true;
           p.chargeRatio = 0;
           if (mlen > 0.25) {
-            p.aimX = mx / mlen;
-            p.aimZ = mz / mlen;
+            const ml = Math.hypot(mx, mz);
+            p.aimX = mx / ml;
+            p.aimZ = mz / ml;
           } else {
             p.aimX = p.facingX;
             p.aimZ = p.facingZ;
@@ -1084,30 +1116,9 @@ export class GameSim {
         }
         p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
 
-        if (inp.useMouseAim) {
-          const tx = inp.aimWorldX - p.x;
-          const tz = inp.aimWorldZ - p.z;
-          const tl = Math.hypot(tx, tz);
-          if (tl > 0.25) {
-            p.aimX = tx / tl;
-            p.aimZ = tz / tl;
-          }
-          return { x: mx, z: mz };
-        } else {
-          // Pure Keyboard Fine-Turn Aiming
-          const turnRate = 2.15;
-          if (Math.abs(inp.steerX) > 0.05) {
-            const ang = -inp.steerX * turnRate * dt;
-            const c = Math.cos(ang);
-            const s = Math.sin(ang);
-            const nx = p.aimX * c + p.aimZ * s;
-            const nz = -p.aimX * s + p.aimZ * c;
-            const nl = Math.hypot(nx, nz) || 1;
-            p.aimX = nx / nl;
-            p.aimZ = nz / nl;
-          }
-          return { x: p.aimX * (-inp.steerZ * 0.45), z: p.aimZ * (-inp.steerZ * 0.45) };
-        }
+        // Same controls as normal running, just slowed (TUNING.chargeMoveScale); aim follows movement or cursor
+        updateChargeAim(p, dt, inp, mx, mz);
+        return { x: mx, z: mz };
       } else if (p.isCharging) {
         this.releaseThrow(p, p.aimX, p.aimZ);
       }
@@ -1178,10 +1189,11 @@ export class GameSim {
     if (p.controlledBy !== null && (charge >= QUICK_PASS_CHARGE_THRESHOLD || !usedAutoPass)) {
       const power = lerp(0.55, 1.0, clamp((charge - 0.15) / 0.85, 0, 1));
       this.aftertouchClientId = p.controlledBy;
-      this.aftertouchMaxTime = lerp(0.55, 0.98, charge);
+      this.aftertouchMaxTime = lerp(0.55, 0.98, charge) * TUNING.aftertouchWindow;
       this.ball.aftertouchTimer = this.aftertouchMaxTime;
-      this.aftertouchCurveRate = stats.aftertouchCurve * power;
+      this.aftertouchCurveRate = stats.aftertouchCurve * power * TUNING.curveStrength;
       this.aftertouchPower = power;
+      this.aftertouchChipped = false;
       this.ball.aftertouchSpin = 0;
       this.ball.aftertouchLoft = 0;
     } else {
@@ -1729,8 +1741,17 @@ export class GameSim {
           this.ball.vx += fwdX * boost;
           this.ball.vz += fwdZ * boost;
         } else if (along < -0.15) {
-          if (this.ball.y < 3.6) {
-            this.ball.vy += -along * 14.5 * this.aftertouchPower * fade * dt;
+          // Sensible Soccer style chip: pulling back just after release lifts the ball decisively
+          // (stronger than gravity, so it really climbs), capped below the crossbar so lobs can still score.
+          if (!this.aftertouchChipped) {
+            // First frame of pull-back: pop the ball up straight away
+            this.aftertouchChipped = true;
+            this.ball.vy = Math.max(this.ball.vy, 0) + -along * TUNING.chipKick * this.aftertouchPower * fade;
+          }
+          if (this.ball.y < TUNING.chipCeiling) {
+            this.ball.vy += -along * TUNING.chipLift * this.aftertouchPower * fade * dt;
+          } else if (this.ball.vy > 0) {
+            this.ball.vy *= 0.6;
           }
           const airBrake = Math.max(0.85, 1 - 0.55 * -along * fade * dt);
           this.ball.vx *= airBrake;

@@ -13,6 +13,19 @@ import { createContactShadowTexture, createTeamArmorTexture } from './textures.t
 
 export type AnimKey = 'idle' | 'run' | 'throw' | 'dive' | 'knockdown' | 'hit';
 
+/**
+ * Aiming UI (floor aim lines, ricochet/spread previews, quick-pass target ring, overhead charge bar)
+ * is hidden in normal play so it doesn't pull you out of the game. Debug only:
+ * add ?debugAim to the URL, or press F8 to toggle at runtime.
+ */
+export const AIM_DEBUG = { show: new URLSearchParams(window.location.search).has('debugAim') };
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'F8') {
+    AIM_DEBUG.show = !AIM_DEBUG.show;
+    console.info('[debug] aim UI', AIM_DEBUG.show ? 'on' : 'off');
+  }
+});
+
 const ASSET_BASE = import.meta.env.BASE_URL;
 
 const ANIM_URLS: Record<AnimKey, string> = {
@@ -513,8 +526,11 @@ export class PlayerRigView {
   private isPreviewing = false;
 
   private bodyMats: THREE.MeshStandardMaterial[] = [];
+  // Team rings: thin ring under every player, thick ring under the selected one
   private ringMesh: THREE.Mesh;
   private ringMat: THREE.MeshBasicMaterial;
+  private selRingMesh: THREE.Mesh;
+  private selRingMat: THREE.MeshBasicMaterial;
   private chargeBg: THREE.Mesh;
   private chargeFill: THREE.Mesh;
   private aimGroup = new THREE.Group();
@@ -596,20 +612,25 @@ export class PlayerRigView {
     shadowPlane.position.y = 0.012;
     this.root.add(shadowPlane);
 
-    // 2. Active human player floor ring (Gold-amber wider on Brawler, electric-cyan tight on Striker!)
-    this.ringMat = new THREE.MeshBasicMaterial({
-      color: archetype === 'brawler' ? 0xf2b842 : 0x3de6ff,
-      transparent: true,
-      opacity: 0.65,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
+    // 2. Team floor rings: every player gets a thin ring in their team colour so teammates read at a glance;
+    //    the selected player swaps to a thick, brighter ring.
+    const teamCol = team === 0 ? 0x3b9eff : 0xff4a4a;
     const rInner = archetype === 'brawler' ? 0.76 : 0.64;
-    this.ringMesh = new THREE.Mesh(new THREE.RingGeometry(rInner, rInner + 0.065, 36), this.ringMat);
-    this.ringMesh.rotation.x = -Math.PI / 2;
-    this.ringMesh.position.y = 0.022;
-    this.ringMesh.visible = false;
-    this.root.add(this.ringMesh);
+    const makeRingMat = (opacity: number) =>
+      new THREE.MeshBasicMaterial({ color: teamCol, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false });
+    const addRing = (r0: number, r1: number, mat: THREE.MeshBasicMaterial, y: number) => {
+      const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 48), mat);
+      m.rotation.x = -Math.PI / 2;
+      m.position.y = y;
+      m.renderOrder = 2;
+      this.root.add(m);
+      return m;
+    };
+    this.ringMat = makeRingMat(0.75);
+    this.ringMesh = addRing(rInner, rInner + 0.07, this.ringMat, 0.022);
+    this.selRingMat = makeRingMat(0.95);
+    this.selRingMesh = addRing(rInner - 0.02, rInner + 0.12, this.selRingMat, 0.024);
+    this.selRingMesh.visible = false;
 
     // 3. Overhead world-space shot charge meter
     this.chargeBg = new THREE.Mesh(
@@ -714,26 +735,19 @@ export class PlayerRigView {
     this.root.position.set(state.x, 0, state.z);
     this.root.rotation.y = state.yaw;
 
-    // Active ring only on local human player (plus subtle muted ring on remote human teammates/opponents!)
-    if (isLocalHuman) {
-      this.ringMesh.visible = true;
-      this.ringMat.opacity = 0.72;
-      this.ringMat.color.setHex(this.archetype === 'brawler' ? 0xf2b842 : 0x3de6ff);
-    } else if (state.controlledBy !== null) {
-      this.ringMesh.visible = true;
-      this.ringMat.opacity = 0.48;
-      this.ringMat.color.setHex(state.team === 0 ? 0x3b8eff : 0xff4c4c);
-    } else {
-      this.ringMesh.visible = false;
-    }
+    // Team rings: thick ring for the local selected player, thin for everyone else
+    // (remote humans get a stronger thin ring than AI players)
+    this.selRingMesh.visible = isLocalHuman;
+    this.ringMesh.visible = !isLocalHuman;
+    this.ringMat.opacity = state.controlledBy !== null ? 0.9 : 0.75;
 
     // Hit flash feedback
     for (const m of this.bodyMats) {
       m.emissiveIntensity = state.hitFlash * 0.85;
     }
 
-    // Overhead charge bar
-    const showCharge = state.isCharging && hasBall;
+    // Overhead charge bar (debug only, see AIM_DEBUG)
+    const showCharge = AIM_DEBUG.show && state.isCharging && hasBall;
     this.chargeBg.visible = showCharge;
     this.chargeFill.visible = showCharge;
     if (showCharge) {
