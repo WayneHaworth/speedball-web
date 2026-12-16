@@ -9,10 +9,13 @@ export class CameraRig {
   matchMode = false;
 
   private focus = new THREE.Vector3(0, 0.6, 0.0);
+  private autoZoomOffset = 0;
   private shake = 0;
   private isDragging = false;
   private lastX = 0;
   private lastY = 0;
+  private readonly tmpTarget = new THREE.Vector3();
+  private readonly tmpHumanMid = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement) {
     this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.2, 160);
@@ -66,6 +69,7 @@ export class CameraRig {
     this.orbitYaw = 0.0;
     this.orbitPitch = 0.80;
     this.distance = this.matchMode ? 21.5 : 20.5;
+    this.autoZoomOffset = 0;
   }
 
   addShake(amount: number): void {
@@ -81,24 +85,66 @@ export class CameraRig {
     dt: number,
     ballPos: THREE.Vector3,
     ballVel: THREE.Vector3,
-    humanPos: THREE.Vector3,
+    humanPositions: THREE.Vector3[],
+    carrierFacingZ = 0,
   ): void {
-    const target = new THREE.Vector3();
-    if (this.matchMode) {
-      // Classic vertical Speedball 2 tracking: keeps pitch centered horizontally while tracking ball up/down!
-      target.copy(ballPos).multiplyScalar(0.88).addScaledVector(humanPos, 0.12);
-      target.x = Math.max(-4.5, Math.min(4.5, target.x * 0.45));
-      target.z += Math.max(-3.5, Math.min(3.5, ballVel.z * 0.14));
-      target.z = Math.max(-13.5, Math.min(13.5, target.z));
-      target.y = 0.6;
+    // 1. Compute centroid of controlled human player(s) (1P or 2P couch!)
+    const humanMid = this.tmpHumanMid.set(0, 0, 0);
+    if (humanPositions.length > 0) {
+      for (const hp of humanPositions) humanMid.add(hp);
+      humanMid.multiplyScalar(1 / humanPositions.length);
     } else {
-      target.set(humanPos.x * 0.35, 0.6, humanPos.z * 0.6);
+      humanMid.copy(ballPos);
     }
 
-    this.focus.lerp(target, Math.min(1, dt * (this.matchMode ? 6.5 : 9.0)));
+    // 2. If zoomed way in (<12m in Free Roam for model inspection), follow player directly with zero auto-pullback!
+    const inspectZoom = !this.matchMode && this.distance < 12.0;
+    const target = this.tmpTarget;
+    if (inspectZoom) {
+      target.set(humanMid.x * 0.65, 0.7, humanMid.z * 0.85);
+    } else {
+      // Ball-primary broadcast anchor (82% ball in Match, 76% ball in Free Roam) + player framing blend
+      const ballWeight = this.matchMode ? 0.82 : 0.76;
+      target.copy(ballPos).multiplyScalar(ballWeight).addScaledVector(humanMid, 1 - ballWeight);
 
-    const horiz = Math.cos(this.orbitPitch) * this.distance;
-    const vert = Math.sin(this.orbitPitch) * this.distance;
+      // Directional look-ahead: velocity lead on loose ball/passes, or subtle forward bias when dribbling
+      const vSpd = Math.hypot(ballVel.x, ballVel.z);
+      if (vSpd > 2.2) {
+        target.x += Math.max(-1.6, Math.min(1.6, ballVel.x * 0.08));
+        target.z += Math.max(-3.8, Math.min(3.8, ballVel.z * 0.16));
+      } else if (Math.abs(carrierFacingZ) > 0.1) {
+        target.z += carrierFacingZ * 1.6;
+      }
+
+      // Rock-steady horizontal damping + pitch end-line clamps
+      target.x = Math.max(-4.8, Math.min(4.8, target.x * 0.42));
+      target.z = Math.max(-14.2, Math.min(14.2, target.z));
+      target.y = 0.6;
+    }
+
+    // 3. Subtle Dynamic Auto-Zoom: smoothly pulls back when ball & controlled player(s) spread apart
+    let maxSpread = 0;
+    for (const hp of humanPositions) {
+      const dx = (hp.x - ballPos.x) * 0.75;
+      const dz = (hp.z - ballPos.z) * 1.15;
+      maxSpread = Math.max(maxSpread, Math.hypot(dx, dz));
+    }
+    if (humanPositions.length >= 2) {
+      const dx = (humanPositions[0].x - humanPositions[1].x) * 0.75;
+      const dz = (humanPositions[0].z - humanPositions[1].z) * 1.15;
+      maxSpread = Math.max(maxSpread, Math.hypot(dx, dz));
+    }
+
+    const zoomInfluence = Math.max(0, Math.min(1, (this.distance - 10.0) / 8.0));
+    const desiredExtra = Math.max(0, Math.min(6.0, (maxSpread - 7.5) * 0.36)) * zoomInfluence;
+    const zoomRate = desiredExtra > this.autoZoomOffset ? 2.8 : 1.7;
+    this.autoZoomOffset += (desiredExtra - this.autoZoomOffset) * Math.min(1, dt * zoomRate);
+
+    this.focus.lerp(target, Math.min(1, dt * (this.matchMode ? 6.2 : 7.0)));
+
+    const effDist = this.distance + this.autoZoomOffset;
+    const horiz = Math.cos(this.orbitPitch) * effDist;
+    const vert = Math.sin(this.orbitPitch) * effDist;
     const cx = this.focus.x + Math.sin(this.orbitYaw) * horiz;
     const cy = this.focus.y + vert;
     const cz = this.focus.z + Math.cos(this.orbitYaw) * horiz;

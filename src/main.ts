@@ -409,6 +409,8 @@ async function bootstrap(): Promise<void> {
   const ballPosVec = new THREE.Vector3();
   const ballVelVec = new THREE.Vector3();
   const humanPosVec = new THREE.Vector3();
+  const human2PosVec = new THREE.Vector3();
+  const camHumans: THREE.Vector3[] = [];
 
   // ---- Multi-Gamepad support (Xbox / PlayStation / standard Chrome pads) ----
   // Left stick: move & aftertouch. A/Cross or RT: shoot / pass / tackle. X/Square, LB or RB: switch player.
@@ -742,20 +744,24 @@ async function bootstrap(): Promise<void> {
     // Update Arena, Ball, Lighting, Smog & Sparks
     arena.update(dt, renderSnap.ball, renderSnap.domeHits, renderSnap.starOwners, frameEvents);
 
-    // Update Broadcast Camera
+    // Update Broadcast Camera (ball-primary with directional look-ahead + subtle 1P/2P auto-zoom)
     cameraRig.matchMode = renderSnap.mode === 'match';
     ballPosVec.set(renderSnap.ball.x, renderSnap.ball.y, renderSnap.ball.z);
     ballVelVec.set(renderSnap.ball.vx, renderSnap.ball.vy, renderSnap.ball.vz);
+    humanPosVec.set(localPlayer.x, 0, localPlayer.z);
+    camHumans.length = 0;
+    camHumans.push(humanPosVec);
     if (localP2Player) {
-      humanPosVec.set(
-        (localPlayer.x + localP2Player.x) * 0.5,
-        0,
-        (localPlayer.z + localP2Player.z) * 0.5,
-      );
-    } else {
-      humanPosVec.set(localPlayer.x, 0, localPlayer.z);
+      human2PosVec.set(localP2Player.x, 0, localP2Player.z);
+      camHumans.push(human2PosVec);
     }
-    cameraRig.update(rawDt, ballPosVec, ballVelVec, humanPosVec);
+    const carrier =
+      renderSnap.ball.carrierId >= 0 ? renderSnap.players[renderSnap.ball.carrierId] : undefined;
+    const carrierFacingZ =
+      carrier && (carrier.id === localPlayer.id || carrier.id === localP2Player?.id)
+        ? carrier.facingZ
+        : 0;
+    cameraRig.update(rawDt, ballPosVec, ballVelVec, camHumans, carrierFacingZ);
 
     // Update HUD
     hud.update(rawDt, renderSnap);
