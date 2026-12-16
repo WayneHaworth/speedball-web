@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { PMREMGenerator, PostProcessing, WebGPURenderer } from 'three/webgpu';
-import { pass } from 'three/tsl';
+import { emissive, mrt, output, pass } from 'three/tsl';
 import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoomClient } from './net/roomClient.ts';
@@ -30,11 +30,20 @@ async function bootstrap(): Promise<void> {
   renderer.toneMappingExposure = 1.0;
   await renderer.init();
 
-  // Selective HDR WebGPU Bloom (thresholded at 1.65 so matte white paint stays crisp while holograms, rings & LEDs glow!)
+  // True MRT Selective Emissive-Only WebGPU Bloom:
+  // Only genuine light emitters (holograms, team rings, goal/wall LEDs, dome eyes, sparks & blazing ball) write to
+  // the `emissive` MRT target — painted pitch lines, floor highlights & walls get ZERO bloom!
   const postProcessing = new PostProcessing(renderer);
   const scenePass = pass(scene, cameraRig.camera);
+  scenePass.setMRT(
+    mrt({
+      output,
+      emissive,
+    }),
+  );
   const scenePassColor = scenePass.getTextureNode('output');
-  const bloomPass = bloom(scenePassColor, 0.36, 0.42, 1.65);
+  const emissivePass = scenePass.getTextureNode('emissive');
+  const bloomPass = bloom(emissivePass, 0.55, 0.45, 0.15);
   postProcessing.outputNode = scenePassColor.add(bloomPass);
   let bloomEnabled = true;
 

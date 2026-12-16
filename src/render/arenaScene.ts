@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, SpriteNodeMaterial } from 'three/webgpu';
 import {
   Break,
   Fn,
@@ -11,13 +11,16 @@ import {
   float,
   max,
   mix,
+  mrt,
   normalMap as tslNormalMap,
+  output,
   positionWorld,
   smoothstep,
   texture as tslTexture,
   uniform,
   uv,
   vec2,
+  vec4,
 } from 'three/tsl';
 import {
   BALL_RADIUS,
@@ -285,12 +288,13 @@ export class ArenaScene {
   private initParticlePools(): void {
     const SPARK_POOL_SIZE = 72;
     for (let i = 0; i < SPARK_POOL_SIZE; i++) {
-      const mat = new THREE.MeshBasicMaterial({
+      const mat = new MeshBasicNodeMaterial({
         color: 0xffcc55,
         blending: THREE.AdditiveBlending,
         transparent: true,
         depthWrite: false,
       });
+      mat.mrtNode = mrt({ emissive: vec4(output.rgb.mul(1.8), output.a) });
       const mesh = new THREE.Mesh(this.sparkGeo, mat);
       mesh.visible = false;
       mesh.frustumCulled = false;
@@ -600,14 +604,15 @@ export class ArenaScene {
       eye.position.y = 0.94;
       g.add(eye);
 
-      // Holographic pixel-matrix hit counter floating above dome (HDR color -> real neon hologram bloom!)
-      const holoMat = new THREE.SpriteMaterial({
+      // Holographic pixel-matrix hit counter floating above dome (writes cleanly into MRT emissive!)
+      const holoMat = new SpriteNodeMaterial({
         map: getHoloDigitTexture(0),
-        color: new THREE.Color(1.9, 3.1, 4.0),
+        color: new THREE.Color(0x9ceeff),
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
+      holoMat.mrtNode = mrt({ emissive: vec4(output.rgb.mul(2.2), output.a) });
       const holo = new THREE.Sprite(holoMat);
       holo.position.y = 1.65;
       holo.scale.set(0.85, 1.05, 1);

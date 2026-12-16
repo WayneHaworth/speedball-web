@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { mrt, output, vec4 } from 'three/tsl';
 import type { PlayerArchetype } from '../sim/constants.ts';
 import type { PlayerState } from '../sim/types.ts';
 
@@ -84,7 +86,7 @@ export class PlayerIndicator {
 
   // Unselected thin team ring
   private readonly unselectedRing: THREE.Mesh;
-  private readonly unselectedMat: THREE.MeshBasicMaterial;
+  private readonly unselectedMat: MeshBasicNodeMaterial;
 
   // Selected indicator containers (100% ground-level — clean player silhouettes!)
   private readonly selectedGroup: THREE.Group;
@@ -95,11 +97,11 @@ export class PlayerIndicator {
   private readonly reticleGroup: THREE.Group;
   private readonly reticleSpinGroup: THREE.Group;
 
-  // Shared materials tinted dynamically each frame
-  private readonly primaryMat: THREE.MeshBasicMaterial;
-  private readonly coreMat: THREE.MeshBasicMaterial;
-  private readonly auraMat: THREE.MeshBasicMaterial;
-  private readonly pulseMat: THREE.MeshBasicMaterial;
+  // Shared materials tinted dynamically each frame (write into MRT `emissive` for true selective bloom!)
+  private readonly primaryMat: MeshBasicNodeMaterial;
+  private readonly coreMat: MeshBasicNodeMaterial;
+  private readonly auraMat: MeshBasicNodeMaterial;
+  private readonly pulseMat: MeshBasicNodeMaterial;
 
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
@@ -121,15 +123,22 @@ export class PlayerIndicator {
     const unselectedHex = team === 0 ? TEAM_COLOR_UNSELECTED_BLUE : TEAM_COLOR_UNSELECTED_RED;
     const selectedHex = team === 0 ? TEAM_COLOR_SELECTED_BLUE : TEAM_COLOR_SELECTED_RED;
 
-    // --- 1. Unselected thin team ring (HDR scalar so selective bloom catches it softly!) ---
-    this.unselectedMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
-        color: new THREE.Color(unselectedHex).multiplyScalar(2.35),
+    const makeGlowMat = (params: ConstructorParameters<typeof MeshBasicNodeMaterial>[0], bloomGain: number) => {
+      const m = new MeshBasicNodeMaterial(params);
+      m.mrtNode = mrt({ emissive: vec4(output.rgb.mul(bloomGain), output.a) });
+      return this.trackMat(m);
+    };
+
+    // --- 1. Unselected thin team ring (writes cleanly into MRT emissive for crisp neon bloom!) ---
+    this.unselectedMat = makeGlowMat(
+      {
+        color: unselectedHex,
         transparent: true,
-        opacity: 0.84,
+        opacity: 0.85,
         side: THREE.DoubleSide,
         depthWrite: false,
-      }),
+      },
+      1.15,
     );
     const thinGeo = this.trackGeo(new THREE.RingGeometry(rInner, rInner + 0.07, 48));
     this.unselectedRing = new THREE.Mesh(thinGeo, this.unselectedMat);
@@ -139,26 +148,28 @@ export class PlayerIndicator {
     this.root.add(this.unselectedRing);
 
     // --- 2. Selected indicator materials ---
-    this.primaryMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
+    this.primaryMat = makeGlowMat(
+      {
         color: selectedHex,
         transparent: true,
         opacity: 0.95,
         side: THREE.DoubleSide,
         depthWrite: false,
-      }),
+      },
+      1.45,
     );
-    this.coreMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
+    this.coreMat = makeGlowMat(
+      {
         color: 0xffffff,
         transparent: true,
         opacity: 0.98,
         side: THREE.DoubleSide,
         depthWrite: false,
-      }),
+      },
+      1.75,
     );
-    this.auraMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
+    this.auraMat = makeGlowMat(
+      {
         map: getRingAuraTexture(),
         color: selectedHex,
         transparent: true,
@@ -166,17 +177,19 @@ export class PlayerIndicator {
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
-      }),
+      },
+      0.85,
     );
-    this.pulseMat = this.trackMat(
-      new THREE.MeshBasicMaterial({
+    this.pulseMat = makeGlowMat(
+      {
         color: selectedHex,
         transparent: true,
         opacity: 0.75,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
-      }),
+      },
+      1.2,
     );
 
     this.selectedGroup = new THREE.Group();
@@ -352,9 +365,9 @@ export class PlayerIndicator {
 
     this.tmpCore.copy(this.tmpPrimary).lerp(WHITE_COLOR, coreMix);
 
-    this.primaryMat.color.copy(this.tmpPrimary).multiplyScalar(2.45);
-    this.coreMat.color.copy(this.tmpCore).multiplyScalar(2.85);
-    this.auraMat.color.copy(this.tmpPrimary).multiplyScalar(1.45);
+    this.primaryMat.color.copy(this.tmpPrimary);
+    this.coreMat.color.copy(this.tmpCore);
+    this.auraMat.color.copy(this.tmpPrimary);
     this.auraMat.opacity = auraOpacity;
 
     this.floorGroup.scale.setScalar(floorScale);

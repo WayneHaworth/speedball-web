@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
-import { uv } from 'three/tsl';
+import { mrt, output, uv, vec4 } from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { PITCH_HALF_L, PITCH_HALF_W } from '../sim/constants.ts';
 
@@ -31,8 +31,9 @@ function makeGlow(): THREE.Material {
 
 function prepareKit(kit: THREE.Object3D): void {
   const glow = makeGlow();
-  const lens = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false });
-  lens.color.setScalar(5.8);
+  const lens = new MeshBasicNodeMaterial({ vertexColors: true, fog: false });
+  lens.color.setScalar(2.6);
+  lens.mrtNode = mrt({ emissive: vec4(output.rgb, output.a) });
   lens.name = 'Light lenses';
   kit.traverse(obj => {
     if (!(obj instanceof THREE.Mesh)) return;

@@ -399,10 +399,10 @@ export class DeckFloor {
     const yellowM = m.yellowM.mul(0.90);
 
     const paintWear = float(1).sub(wearPatina.mul(0.3));
-    albedo = mix(albedo, color(0xc8d4e4), whiteM.mul(paintWear));
-    albedo = mix(albedo, color(0xff5a5a), redM.mul(paintWear));
-    albedo = mix(albedo, color(0x4cb4ff), blueM.mul(paintWear));
-    albedo = mix(albedo, color(0xf2cf46), yellowM.mul(paintWear));
+    albedo = mix(albedo, color(0xb4c0d0), whiteM.mul(paintWear));
+    albedo = mix(albedo, color(0xd84c52), redM.mul(paintWear));
+    albedo = mix(albedo, color(0x4298e0), blueM.mul(paintWear));
+    albedo = mix(albedo, color(0xdab83e), yellowM.mul(paintWear));
     const paint = max(max(whiteM, yellowM), max(redM, blueM));
 
     const fullContactAo = this.buildContactAo(p);
@@ -419,8 +419,9 @@ export class DeckFloor {
 
     mat.colorNode = albedo.mul(mix(float(1), fullContactAo, 0.34));
     mat.aoNode = clamp(seamAo.mul(fullContactAo), 0.14, 1.0);
+    // Painted court lines stay dead-matte (0.96) so overhead floods never make paint glare like neon!
     mat.roughnessNode = clamp(
-      mix(vinylRough.mul(roughFactor), float(0.68).mul(clamp(roughFactor, 0.65, 1.35)), paint)
+      mix(vinylRough.mul(roughFactor), float(0.96), paint)
         .add(float(1).sub(fullContactAo).mul(0.28)),
       0.12,
       0.98,
@@ -511,10 +512,10 @@ export class DeckFloor {
     const blueM = m.blueM.mul(0.96);
     const yellowM = m.yellowM.mul(0.94);
 
-    albedo = mix(albedo, color(0xcad6e6), whiteM);
-    albedo = mix(albedo, color(0xff4a58), redM);
-    albedo = mix(albedo, color(0x3cb4ff), blueM);
-    albedo = mix(albedo, color(0xffd242), yellowM);
+    albedo = mix(albedo, color(0xa6b2c2), whiteM);
+    albedo = mix(albedo, color(0xd84650), redM);
+    albedo = mix(albedo, color(0x3a94de), blueM);
+    albedo = mix(albedo, color(0xdcb83c), yellowM);
     const paint = max(max(whiteM, yellowM), max(redM, blueM));
 
     const fullContactAo = this.buildContactAo(p);
@@ -528,8 +529,9 @@ export class DeckFloor {
 
     mat.colorNode = albedo.mul(mix(float(1), fullContactAo, 0.34));
     mat.aoNode = clamp(fullContactAo, 0.14, 1.0);
+    // Painted court lines stay dead-matte (0.96) — flat painted stripes, zero glossy glare!
     mat.roughnessNode = clamp(
-      mix(neoRough.mul(roughFactor), float(0.64).mul(clamp(roughFactor, 0.65, 1.35)), paint)
+      mix(neoRough.mul(roughFactor), float(0.96), paint)
         .add(float(1).sub(fullContactAo).mul(0.28)),
       0.12,
       0.98,

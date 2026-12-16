@@ -7,6 +7,7 @@ import {
   exp,
   float,
   mix,
+  mrt,
   normalView,
   normalWorld,
   positionViewDirection,
@@ -694,6 +695,8 @@ export class PlayerRigView {
           const rimCol = mix(PlayerRigView.rimCustomColor, teamRimCol, PlayerRigView.rimTeamTint);
           const rimGlow = rimCol.mul(fresnel.mul(upBias).mul(heightFade).mul(PlayerRigView.rimStrength));
           mat.emissiveNode = rimGlow.add(vec3(1, 1, 1).mul(this.hitFlashUniform));
+          // Keep character silhouette rim crisp (zero blurry bloom halo around players!)
+          mat.mrtNode = mrt({ emissive: vec3(0) });
 
           mesh.material = mat;
           this.bodyMats.push(mat);

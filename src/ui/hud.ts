@@ -244,16 +244,16 @@ export class GameHUD {
           <div class="hud-acc-body">
             <button class="hud-btn active" id="btn-bloom-toggle">HDR Bloom: ON</button>
             <div class="slider-row">
-              <div class="slider-head"><span>Bloom Strength</span><span id="val-bloom-str">0.36</span></div>
-              <input type="range" id="sl-bloom-str" min="0" max="1.5" step="0.02" value="0.36" />
+              <div class="slider-head"><span>Bloom Strength</span><span id="val-bloom-str">0.55</span></div>
+              <input type="range" id="sl-bloom-str" min="0" max="1.8" step="0.02" value="0.55" />
             </div>
             <div class="slider-row">
-              <div class="slider-head"><span>Bloom Radius</span><span id="val-bloom-rad">0.42</span></div>
-              <input type="range" id="sl-bloom-rad" min="0" max="1.0" step="0.02" value="0.42" />
+              <div class="slider-head"><span>Bloom Radius</span><span id="val-bloom-rad">0.45</span></div>
+              <input type="range" id="sl-bloom-rad" min="0" max="1.0" step="0.02" value="0.45" />
             </div>
             <div class="slider-row">
-              <div class="slider-head"><span>Bloom Threshold</span><span id="val-bloom-thr">1.65</span></div>
-              <input type="range" id="sl-bloom-thr" min="0.60" max="3.50" step="0.05" value="1.65" />
+              <div class="slider-head"><span>Bloom Threshold</span><span id="val-bloom-thr">0.15</span></div>
+              <input type="range" id="sl-bloom-thr" min="0.00" max="1.50" step="0.05" value="0.15" />
             </div>
             <div class="slider-row">
               <div class="slider-head"><span>Char Rim Strength</span><span id="val-rim-str">0.75</span></div>
