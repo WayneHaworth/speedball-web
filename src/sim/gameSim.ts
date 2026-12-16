@@ -1714,6 +1714,19 @@ export class GameSim {
         return d > 0.2 ? this.steerAroundObstacles(p, dx / d, dz / d, dt) : { x: 0, z: 0 };
       }
 
+      // If an opposing carrier marches right into the keeper's box, rush and tackle them!
+      const oppCarrier = this.ball.carrierId >= 0 ? this.players[this.ball.carrierId] : null;
+      if (oppCarrier && oppCarrier.team !== p.team && ballInBox) {
+        const kx = oppCarrier.x - p.x;
+        const kz = oppCarrier.z - p.z;
+        const kd = Math.hypot(kx, kz);
+        if (kd < 3.4 && oppCarrier.pickupGraceTimer <= 0.08 && p.tackleCooldown <= 0 && kd > 0.2) {
+          this.startTackle(p, kx / kd, kz / kd);
+          return { x: 0, z: 0 };
+        }
+        return kd > 0.25 ? this.steerAroundObstacles(p, kx / kd, kz / kd, dt) : { x: 0, z: 0 };
+      }
+
       let targetX = clamp(this.ball.x * 0.72, -GOAL_HALF_W + 0.55, GOAL_HALF_W - 0.55);
       const bvz = this.ball.vz;
       const movingToward = (defendGoalZ > 0 && bvz > 5.0) || (defendGoalZ < 0 && bvz < -5.0);
@@ -1734,33 +1747,41 @@ export class GameSim {
       return gd > 0.35 ? { x: gx / gd, z: gz / gd } : { x: 0, z: 0 };
     }
 
-    // CASE 3: SINGLE FIELD CHASER
+    // CASE 3: FIELD CHASER & OPPORTUNISTIC CLOSE-RANGE TACKLES
     const amClosest = this.isClosestFieldTeammateToBall(p);
     const carrier = this.ball.carrierId >= 0 ? this.players[this.ball.carrierId] : null;
     const oppHasBall = carrier !== null && carrier.team !== p.team;
 
-    if (amClosest && (carrier === null || oppHasBall)) {
-      const dx = this.ball.x - p.x;
-      const dz = this.ball.z - p.z;
-      const distB = Math.hypot(dx, dz);
-      const diveRange = p.archetype === 'brawler' ? 4.1 : 3.4;
+    if (oppHasBall && carrier) {
+      const cx = carrier.x - p.x;
+      const cz = carrier.z - p.z;
+      const distC = Math.hypot(cx, cz);
+      const diveRange = p.archetype === 'brawler' ? 4.4 : 3.6;
+      const eligibleRange = amClosest ? diveRange : 2.3;
       if (
-        oppHasBall &&
-        carrier &&
-        distB > 1.6 &&
-        distB < diveRange &&
+        distC < eligibleRange &&
+        carrier.pickupGraceTimer <= 0.1 &&
         p.tackleCooldown <= 0 &&
         p.aiThinkTimer <= 0 &&
-        !this.isBlockedByDome(p.x, p.z, this.ball.x, this.ball.z, 0.55)
+        (distC < 1.9 || !this.isBlockedByDome(p.x, p.z, carrier.x, carrier.z, 0.5))
       ) {
-        const lx = this.ball.x + carrier.vx * 0.16 - p.x;
-        const lz = this.ball.z + carrier.vz * 0.16 - p.z;
+        // Lead slightly on moving carriers; aim straight at body when point-blank
+        const leadT = distC < 1.8 ? 0.04 : 0.15;
+        const lx = carrier.x + carrier.vx * leadT - p.x;
+        const lz = carrier.z + carrier.vz * leadT - p.z;
         const ll = Math.hypot(lx, lz);
-        if (ll > 0.2) {
+        if (ll > 0.1) {
           this.startTackle(p, lx / ll, lz / ll);
-          p.aiThinkTimer = p.archetype === 'brawler' ? randRange(1.25, 1.9) : randRange(1.6, 2.3);
+          p.aiThinkTimer = p.archetype === 'brawler' ? randRange(0.55, 0.95) : randRange(0.85, 1.35);
+          return { x: 0, z: 0 };
         }
       }
+    }
+
+    if (amClosest && (carrier === null || oppHasBall)) {
+      const dx = (carrier ? carrier.x : this.ball.x) - p.x;
+      const dz = (carrier ? carrier.z : this.ball.z) - p.z;
+      const distB = Math.hypot(dx, dz);
       return distB > 0.25 ? this.steerAroundObstacles(p, dx / distB, dz / distB, dt) : { x: 0, z: 0 };
     }
 
