@@ -513,12 +513,11 @@ export class PlayerRigView {
   private isPreviewing = false;
 
   private bodyMats: THREE.MeshStandardMaterial[] = [];
-  // Team rings: thin ring under every player, thick ring + soft halo under the selected one
+  // Team rings: thin ring under every player, thick ring under the selected one
   private ringMesh: THREE.Mesh;
   private ringMat: THREE.MeshBasicMaterial;
   private selRingMesh: THREE.Mesh;
   private selRingMat: THREE.MeshBasicMaterial;
-  private haloMesh: THREE.Mesh;
   private chargeBg: THREE.Mesh;
   private chargeFill: THREE.Mesh;
   private aimGroup = new THREE.Group();
@@ -601,7 +600,7 @@ export class PlayerRigView {
     this.root.add(shadowPlane);
 
     // 2. Team floor rings: every player gets a thin ring in their team colour so teammates read at a glance;
-    //    the selected player swaps to a thick, brighter ring with a faint outer halo.
+    //    the selected player swaps to a thick, brighter ring.
     const teamCol = team === 0 ? 0x3b9eff : 0xff4a4a;
     const rInner = archetype === 'brawler' ? 0.76 : 0.64;
     const makeRingMat = (opacity: number) =>
@@ -619,8 +618,6 @@ export class PlayerRigView {
     this.selRingMat = makeRingMat(0.95);
     this.selRingMesh = addRing(rInner - 0.02, rInner + 0.12, this.selRingMat, 0.024);
     this.selRingMesh.visible = false;
-    this.haloMesh = addRing(rInner + 0.12, rInner + 0.3, makeRingMat(0.16), 0.023);
-    this.haloMesh.visible = false;
 
     // 3. Overhead world-space shot charge meter
     this.chargeBg = new THREE.Mesh(
@@ -725,10 +722,9 @@ export class PlayerRigView {
     this.root.position.set(state.x, 0, state.z);
     this.root.rotation.y = state.yaw;
 
-    // Team rings: thick + halo for the local selected player, thin for everyone else
+    // Team rings: thick ring for the local selected player, thin for everyone else
     // (remote humans get a stronger thin ring than AI players)
     this.selRingMesh.visible = isLocalHuman;
-    this.haloMesh.visible = isLocalHuman;
     this.ringMesh.visible = !isLocalHuman;
     this.ringMat.opacity = state.controlledBy !== null ? 0.9 : 0.75;
 
