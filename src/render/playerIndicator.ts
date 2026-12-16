@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import type { PlayerArchetype } from '../sim/constants.ts';
 import type { PlayerState } from '../sim/types.ts';
 
-export type IndicatorStyle = 'fat' | 'chevron' | 'beacon' | 'reticle';
+export type IndicatorStyle = 'fat' | 'chevron' | 'pulse' | 'reticle';
 
 export const INDICATOR_STYLES: { id: IndicatorStyle; label: string }[] = [
   { id: 'fat', label: 'Fat Ring' },
   { id: 'chevron', label: 'Chevron' },
-  { id: 'beacon', label: 'Overhead' },
+  { id: 'pulse', label: 'Pulse Halo' },
   { id: 'reticle', label: 'Reticle' },
 ];
 
@@ -86,25 +86,21 @@ export class PlayerIndicator {
   private readonly unselectedRing: THREE.Mesh;
   private readonly unselectedMat: THREE.MeshBasicMaterial;
 
-  // Selected indicator containers
+  // Selected indicator containers (100% ground-level — clean player silhouettes!)
   private readonly selectedGroup: THREE.Group;
   private readonly floorGroup: THREE.Group;
   private readonly fatBaseGroup: THREE.Group;
   private readonly chevronGroup: THREE.Group;
-  private readonly beaconGroup: THREE.Group;
-  private readonly beaconSpinGroup: THREE.Group;
+  private readonly pulseRingMesh: THREE.Mesh;
   private readonly reticleGroup: THREE.Group;
   private readonly reticleSpinGroup: THREE.Group;
-  private readonly reticlePipGroup: THREE.Group;
 
   // Shared materials tinted dynamically each frame
   private readonly primaryMat: THREE.MeshBasicMaterial;
   private readonly coreMat: THREE.MeshBasicMaterial;
   private readonly auraMat: THREE.MeshBasicMaterial;
-  private readonly beaconGlowMat: THREE.MeshBasicMaterial;
+  private readonly pulseMat: THREE.MeshBasicMaterial;
 
-  private readonly beaconBaseY: number;
-  private readonly reticlePipBaseY: number;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
 
@@ -119,10 +115,8 @@ export class PlayerIndicator {
     this.root = new THREE.Group();
     parentRoot.add(this.root);
 
-    // Match characterRig.ts model proportions cleanly (Brawler 2.04m tall / r=0.76, Striker r=0.64)
+    // Match characterRig.ts model proportions cleanly (Brawler r=0.76, Striker r=0.64)
     const rInner = archetype === 'brawler' ? 0.76 : 0.64;
-    this.beaconBaseY = archetype === 'brawler' ? 2.68 : 2.58;
-    this.reticlePipBaseY = archetype === 'brawler' ? 2.60 : 2.50;
 
     const unselectedHex = team === 0 ? TEAM_COLOR_UNSELECTED_BLUE : TEAM_COLOR_UNSELECTED_RED;
     const selectedHex = team === 0 ? TEAM_COLOR_SELECTED_BLUE : TEAM_COLOR_SELECTED_RED;
@@ -174,11 +168,11 @@ export class PlayerIndicator {
         depthWrite: false,
       }),
     );
-    this.beaconGlowMat = this.trackMat(
+    this.pulseMat = this.trackMat(
       new THREE.MeshBasicMaterial({
         color: selectedHex,
         transparent: true,
-        opacity: 0.42,
+        opacity: 0.75,
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
         depthWrite: false,
@@ -244,43 +238,15 @@ export class PlayerIndicator {
     innerChevronMesh.renderOrder = 4;
     this.chevronGroup.add(innerChevronMesh);
 
-    // --- Style 'beacon': Floating bobbing 3D diamond pointer above the player's head ---
-    this.beaconGroup = new THREE.Group();
-    this.beaconGroup.position.y = this.beaconBaseY;
-    this.selectedGroup.add(this.beaconGroup);
+    // --- Style 'pulse': Ground-only expanding sonar halo around the fat ring ---
+    const pulseGeo = this.trackGeo(new THREE.RingGeometry(rInner + 0.16, rInner + 0.28, 64));
+    this.pulseRingMesh = new THREE.Mesh(pulseGeo, this.pulseMat);
+    this.pulseRingMesh.rotation.x = -Math.PI / 2;
+    this.pulseRingMesh.position.y = 0.025;
+    this.pulseRingMesh.renderOrder = 2;
+    this.floorGroup.add(this.pulseRingMesh);
 
-    this.beaconSpinGroup = new THREE.Group();
-    this.beaconGroup.add(this.beaconSpinGroup);
-
-    // Inverted downward-pointing pyramid (tip points straight down at the controlled player)
-    const lowerConeGeo = this.trackGeo(new THREE.ConeGeometry(0.24, 0.46, 4));
-    const lowerCone = new THREE.Mesh(lowerConeGeo, this.primaryMat);
-    lowerCone.rotation.x = Math.PI;
-    lowerCone.position.y = -0.23;
-    lowerCone.renderOrder = 5;
-    this.beaconSpinGroup.add(lowerCone);
-
-    // Brighter upper cap pyramid creating crisp 3D facet contrast under MeshBasicMaterial
-    const upperConeGeo = this.trackGeo(new THREE.ConeGeometry(0.24, 0.17, 4));
-    const upperCone = new THREE.Mesh(upperConeGeo, this.coreMat);
-    upperCone.position.y = 0.085;
-    upperCone.renderOrder = 6;
-    this.beaconSpinGroup.add(upperCone);
-
-    // Crisp white-hot diamond collar + outer additive halo around the crystal's equator
-    const collarGeo = this.trackGeo(new THREE.RingGeometry(0.24, 0.30, 4));
-    const collarMesh = new THREE.Mesh(collarGeo, this.coreMat);
-    collarMesh.rotation.x = -Math.PI / 2;
-    collarMesh.renderOrder = 6;
-    this.beaconSpinGroup.add(collarMesh);
-
-    const haloGeo = this.trackGeo(new THREE.RingGeometry(0.28, 0.46, 4));
-    const haloMesh = new THREE.Mesh(haloGeo, this.beaconGlowMat);
-    haloMesh.rotation.x = -Math.PI / 2;
-    haloMesh.renderOrder = 4;
-    this.beaconSpinGroup.add(haloMesh);
-
-    // --- Style 'reticle': Rotating 4-segment tactical cyber-sport ring + subtle overhead pip ---
+    // --- Style 'reticle': Rotating 4-segment tactical cyber-sport ground ring ---
     this.reticleGroup = new THREE.Group();
     this.floorGroup.add(this.reticleGroup);
 
@@ -320,22 +286,6 @@ export class PlayerIndicator {
       notchMesh.renderOrder = 4;
       this.reticleSpinGroup.add(notchMesh);
     }
-
-    // Subtle overhead floating pip for the reticle style
-    this.reticlePipGroup = new THREE.Group();
-    this.reticlePipGroup.position.y = this.reticlePipBaseY;
-    this.selectedGroup.add(this.reticlePipGroup);
-
-    const pipOctaGeo = this.trackGeo(new THREE.OctahedronGeometry(0.115, 0));
-    const pipOctaMesh = new THREE.Mesh(pipOctaGeo, this.primaryMat);
-    pipOctaMesh.renderOrder = 5;
-    this.reticlePipGroup.add(pipOctaMesh);
-
-    const pipRingGeo = this.trackGeo(new THREE.RingGeometry(0.155, 0.205, 24));
-    const pipRingMesh = new THREE.Mesh(pipRingGeo, this.coreMat);
-    pipRingMesh.rotation.x = -Math.PI / 2;
-    pipRingMesh.renderOrder = 6;
-    this.reticlePipGroup.add(pipRingMesh);
   }
 
   private trackGeo<T extends THREE.BufferGeometry>(geo: T): T {
@@ -366,13 +316,12 @@ export class PlayerIndicator {
       return;
     }
 
-    // Activate only the sub-meshes for the chosen indicator style
-    const usesFatBase = style === 'fat' || style === 'chevron' || style === 'beacon';
+    // Activate only the sub-meshes for the chosen ground indicator style
+    const usesFatBase = style === 'fat' || style === 'chevron' || style === 'pulse';
     this.fatBaseGroup.visible = usesFatBase;
     this.chevronGroup.visible = style === 'chevron';
-    this.beaconGroup.visible = style === 'beacon';
+    this.pulseRingMesh.visible = style === 'pulse';
     this.reticleGroup.visible = style === 'reticle';
-    this.reticlePipGroup.visible = style === 'reticle';
 
     // Base selected color (respects P2 Co-op override)
     const baseHex =
@@ -384,8 +333,6 @@ export class PlayerIndicator {
     let floorScale = 1.0 + 0.018 * Math.sin(this.elapsed * 4.0);
     let auraOpacity = 0.50;
     let spinSpeed = 1.5;
-    let bobFreq = 4.2;
-    let bobAmp = 0.085;
     let coreMix = 0.72;
 
     if (state.volleyStance) {
@@ -400,8 +347,6 @@ export class PlayerIndicator {
       floorScale = 1.03 + (isVolleyHot ? 0.085 : 0.055) * wave;
       auraOpacity = (isVolleyHot ? 0.72 : 0.60) + 0.24 * wave;
       spinSpeed = isVolleyHot ? 4.4 : 3.0;
-      bobFreq = isVolleyHot ? 9.0 : 6.4;
-      bobAmp = isVolleyHot ? 0.12 : 0.10;
       coreMix = 0.78 + 0.18 * wave;
     }
 
@@ -411,27 +356,21 @@ export class PlayerIndicator {
     this.coreMat.color.copy(this.tmpCore);
     this.auraMat.color.copy(this.tmpPrimary);
     this.auraMat.opacity = auraOpacity;
-    this.beaconGlowMat.color.copy(this.tmpPrimary);
-    this.beaconGlowMat.opacity = auraOpacity * 0.78;
 
     this.floorGroup.scale.setScalar(floorScale);
 
-    // Per-style subtle motion
+    // Per-style subtle ground motion
     if (style === 'chevron') {
       const glide = 0.5 + 0.5 * Math.sin(this.elapsed * (state.volleyStance ? 11.0 : 5.2));
       this.chevronGroup.position.z = -0.035 * glide;
-    } else if (style === 'beacon') {
-      this.beaconGroup.position.y = this.beaconBaseY + Math.sin(this.elapsed * bobFreq) * bobAmp;
-      this.beaconSpinGroup.rotation.y += dt * (spinSpeed * 1.35);
-      const beaconScale = state.volleyStance ? 1.0 + (floorScale - 1.0) * 1.15 : 1.0;
-      this.beaconSpinGroup.scale.setScalar(beaconScale);
+    } else if (style === 'pulse') {
+      const rate = state.volleyStance ? 2.2 : 1.05;
+      const phase = (this.elapsed * rate) % 1;
+      this.pulseRingMesh.scale.setScalar(1.0 + phase * 0.58);
+      this.pulseMat.color.copy(this.tmpPrimary);
+      this.pulseMat.opacity = (1 - phase) * (1 - phase) * (state.volleyStance ? 0.95 : 0.75);
     } else if (style === 'reticle') {
       this.reticleSpinGroup.rotation.y += dt * spinSpeed;
-      this.reticlePipGroup.position.y =
-        this.reticlePipBaseY + Math.sin(this.elapsed * bobFreq) * (bobAmp * 0.75);
-      this.reticlePipGroup.rotation.y -= dt * (spinSpeed * 1.4);
-      const pipScale = state.volleyStance ? 1.0 + (floorScale - 1.0) * 1.2 : 1.0;
-      this.reticlePipGroup.scale.setScalar(pipScale);
     }
   }
 

@@ -712,7 +712,7 @@ export class PlayerRigView {
     hasBall: boolean,
     allPlayers: PlayerState[] = [],
     selRingColorOverride?: number,
-    indicatorStyle: IndicatorStyle = 'beacon',
+    indicatorStyle: IndicatorStyle = 'chevron',
   ): void {
     this.root.position.set(state.x, 0, state.z);
     this.root.rotation.y = state.yaw;

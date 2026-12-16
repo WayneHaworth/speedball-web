@@ -127,7 +127,7 @@ export class GameHUD {
         <div class="btn-row" id="indicator-style-row" style="flex-wrap:wrap;">
           ${INDICATOR_STYLES.map(
             (s) =>
-              `<button class="hud-btn${s.id === 'beacon' ? ' active' : ''}" data-ind="${s.id}" style="flex:1 1 44%;">${s.label}</button>`,
+              `<button class="hud-btn${s.id === 'chevron' ? ' active' : ''}" data-ind="${s.id}" style="flex:1 1 44%;">${s.label}</button>`,
           ).join('')}
         </div>
 

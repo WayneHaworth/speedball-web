@@ -41,7 +41,7 @@ async function bootstrap(): Promise<void> {
 
   let padDeadzone = 0.18;
   let local2pMode: LocalPlayersMode = 'solo';
-  let indicatorStyle: IndicatorStyle = 'beacon';
+  let indicatorStyle: IndicatorStyle = 'chevron';
   const localSim = new GameSim();
   localSim.addHuman('local', 0);
 
