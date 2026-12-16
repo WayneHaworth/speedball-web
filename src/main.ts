@@ -195,6 +195,7 @@ async function bootstrap(): Promise<void> {
     },
     onTuningChange: (key, val) => {
       if (key === 'deadzone') padDeadzone = val;
+      else if (key === 'camLookAhead') cameraRig.lookAheadScale = val;
       else if (key === 'volleySmartAuto') TUNING.volleySmartAuto = val > 0.5;
       else TUNING[key] = val;
     },
@@ -757,11 +758,16 @@ async function bootstrap(): Promise<void> {
     }
     const carrier =
       renderSnap.ball.carrierId >= 0 ? renderSnap.players[renderSnap.ball.carrierId] : undefined;
-    const carrierFacingZ =
-      carrier && (carrier.id === localPlayer.id || carrier.id === localP2Player?.id)
-        ? carrier.facingZ
-        : 0;
-    cameraRig.update(rawDt, ballPosVec, ballVelVec, camHumans, carrierFacingZ);
+    const isHumanCarrier =
+      carrier && (carrier.id === localPlayer.id || carrier.id === localP2Player?.id);
+    cameraRig.update(
+      rawDt,
+      ballPosVec,
+      ballVelVec,
+      camHumans,
+      isHumanCarrier ? carrier.facingX : 0,
+      isHumanCarrier ? carrier.facingZ : 0,
+    );
 
     // Update HUD
     hud.update(rawDt, renderSnap);

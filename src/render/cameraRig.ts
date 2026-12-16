@@ -7,8 +7,10 @@ export class CameraRig {
   orbitPitch = 0.80; // ~46 deg broadcast angle (slightly lower so the arena walls read)
   distance = 20.5;
   matchMode = false;
+  lookAheadScale = 1.0;
 
   private focus = new THREE.Vector3(0, 0.6, 0.0);
+  private leadCur = new THREE.Vector3(0, 0, 0);
   private autoZoomOffset = 0;
   private shake = 0;
   private isDragging = false;
@@ -86,6 +88,7 @@ export class CameraRig {
     ballPos: THREE.Vector3,
     ballVel: THREE.Vector3,
     humanPositions: THREE.Vector3[],
+    carrierFacingX = 0,
     carrierFacingZ = 0,
   ): void {
     // 1. Compute centroid of controlled human player(s) (1P or 2P couch!)
@@ -102,23 +105,34 @@ export class CameraRig {
     const target = this.tmpTarget;
     if (inspectZoom) {
       target.set(humanMid.x * 0.65, 0.7, humanMid.z * 0.85);
+      this.leadCur.lerp(new THREE.Vector3(0, 0, 0), Math.min(1, dt * 6.0));
     } else {
       // Ball-primary broadcast anchor (82% ball in Match, 76% ball in Free Roam) + player framing blend
       const ballWeight = this.matchMode ? 0.82 : 0.76;
       target.copy(ballPos).multiplyScalar(ballWeight).addScaledVector(humanMid, 1 - ballWeight);
 
-      // Directional look-ahead: velocity lead on loose ball/passes, or subtle forward bias when dribbling
+      // Generous smoothed directional look-ahead so you always see teammates & goal well ahead of play!
+      const s = this.lookAheadScale;
       const vSpd = Math.hypot(ballVel.x, ballVel.z);
-      if (vSpd > 2.2) {
-        target.x += Math.max(-1.6, Math.min(1.6, ballVel.x * 0.08));
-        target.z += Math.max(-3.8, Math.min(3.8, ballVel.z * 0.16));
-      } else if (Math.abs(carrierFacingZ) > 0.1) {
-        target.z += carrierFacingZ * 1.6;
+      let wantLeadX = 0;
+      let wantLeadZ = 0;
+      if (vSpd > 2.0) {
+        wantLeadX = Math.max(-3.2, Math.min(3.2, ballVel.x * 0.16)) * s;
+        wantLeadZ = Math.max(-7.2, Math.min(7.2, ballVel.z * 0.30)) * s;
+      } else if (Math.abs(carrierFacingX) > 0.05 || Math.abs(carrierFacingZ) > 0.05) {
+        wantLeadX = carrierFacingX * 1.6 * s;
+        wantLeadZ = carrierFacingZ * 4.4 * s;
       }
+      const leadAlpha = Math.min(1, dt * 3.8);
+      this.leadCur.x += (wantLeadX - this.leadCur.x) * leadAlpha;
+      this.leadCur.z += (wantLeadZ - this.leadCur.z) * leadAlpha;
 
-      // Rock-steady horizontal damping + pitch end-line clamps
-      target.x = Math.max(-4.8, Math.min(4.8, target.x * 0.42));
-      target.z = Math.max(-14.2, Math.min(14.2, target.z));
+      target.x += this.leadCur.x;
+      target.z += this.leadCur.z;
+
+      // Rock-steady horizontal damping + generous pitch end-line clamps
+      target.x = Math.max(-5.5, Math.min(5.5, target.x * 0.45));
+      target.z = Math.max(-16.5, Math.min(16.5, target.z));
       target.y = 0.6;
     }
 

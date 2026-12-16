@@ -28,7 +28,7 @@ export interface HudCallbacks {
   onTuningChange: (
     key:
       | 'chipKick' | 'chipLift' | 'chipCeiling' | 'aftertouchWindow' | 'curveStrength'
-      | 'chargeMoveScale' | 'aimTurnRate' | 'deadzone' | 'volleySpeedBoost' | 'volleySmartAuto',
+      | 'chargeMoveScale' | 'aimTurnRate' | 'deadzone' | 'camLookAhead' | 'volleySpeedBoost' | 'volleySmartAuto',
     val: number,
   ) => void;
   onJoinRoom: (code: string) => void;
@@ -190,6 +190,10 @@ export class GameHUD {
         <div class="slider-row">
           <div class="slider-head"><span>Stick Dead Zone</span><span id="val-deadzone">0.18</span></div>
           <input type="range" id="sl-deadzone" min="0.04" max="0.45" step="0.01" value="0.18" />
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>Cam Look-Ahead</span><span id="val-cam-lead">1.00x</span></div>
+          <input type="range" id="sl-cam-lead" min="0" max="2.0" step="0.05" value="1.00" />
         </div>
         <div class="slider-row">
           <div class="slider-head"><span>Volley Power Boost</span><span id="val-volley-boost">1.22x</span></div>
@@ -417,6 +421,7 @@ export class GameHUD {
     bindSlider('#sl-charge-move', '#val-charge-move', (v) => `${v.toFixed(2)}x`, (v) => cb.onTuningChange('chargeMoveScale', v));
     bindSlider('#sl-aim-turn', '#val-aim-turn', (v) => `${Math.round(v)}`, (v) => cb.onTuningChange('aimTurnRate', v));
     bindSlider('#sl-deadzone', '#val-deadzone', (v) => v.toFixed(2), (v) => cb.onTuningChange('deadzone', v));
+    bindSlider('#sl-cam-lead', '#val-cam-lead', (v) => `${v.toFixed(2)}x`, (v) => cb.onTuningChange('camLookAhead', v));
     bindSlider('#sl-volley-boost', '#val-volley-boost', (v) => `${v.toFixed(2)}x`, (v) => cb.onTuningChange('volleySpeedBoost', v));
 
     let volleySmart = true;
