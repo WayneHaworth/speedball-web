@@ -122,7 +122,7 @@ export class ArenaScene {
   private pomDepthUniform = uniform(0.06);
   private bevelStrengthUniform = uniform(0.35);
   private cavityAoUniform = uniform(0.35);
-  private floorRoughScaleUniform = uniform(1.30);
+  private floorRoughScaleUniform = uniform(2.00);
   private smokeWindAngle = (338 * Math.PI) / 180;
   private time = 0;
 

@@ -193,8 +193,8 @@ export class GameHUD {
           <input type="range" id="sl-ao" min="0" max="1.0" step="0.05" value="0.35" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Steel Roughness</span><span id="val-rough">1.30x</span></div>
-          <input type="range" id="sl-rough" min="0.45" max="2.20" step="0.05" value="1.30" />
+          <div class="slider-head"><span>Steel Roughness</span><span id="val-rough">2.00x</span></div>
+          <input type="range" id="sl-rough" min="0.45" max="2.20" step="0.05" value="2.00" />
         </div>
       </div>
 
