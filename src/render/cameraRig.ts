@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
-  // Classic steep vertical Speedball 2 overhead view (dead-straight centered, full pitch width & all 4 domes framed!)
+  // Classic steep vertical Speedball 2 overhead view (dead-straight centered, full pitch width & all 4 pads framed!)
   orbitYaw = 0.0;
   orbitPitch = 0.80; // ~46 deg broadcast angle (slightly lower so the arena walls read)
   distance = 20.5;

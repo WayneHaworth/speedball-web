@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { abs, float, texture, uniform, vec2 } from 'three/tsl';
-import { BOUNCE_DOMES, PITCH_HALF_L, PITCH_HALF_W } from '../sim/constants.ts';
+import { STAMINA_PADS, PITCH_HALF_L, PITCH_HALF_W } from '../sim/constants.ts';
 
 export const WEAR_DEFAULTS = {
   opacity: 0.7, boots: 0.8, slides: 0.74, paint: 0.75, polish: 0.55, boards: 0.5,
@@ -111,9 +111,9 @@ export class CourtWear {
       const r = 2.4 + rand() * 3.2;
       let x = Math.cos(a) * r, z = Math.sin(a) * r;
       if (i % 4 === 1) {
-        const dome = BOUNCE_DOMES[Math.floor(rand() * BOUNCE_DOMES.length)];
-        x = dome.x + Math.cos(a) * (dome.radius + r * 0.36);
-        z = dome.z + Math.sin(a) * (dome.radius + r * 0.36);
+        const pad = STAMINA_PADS[Math.floor(rand() * STAMINA_PADS.length)];
+        x = pad.x + Math.cos(a) * (pad.radius + r * 0.36);
+        z = pad.z + Math.sin(a) * (pad.radius + r * 0.36);
       } else if (i % 4 === 2) {
         x = (rand() - 0.5) * 11;
         z = end * (PITCH_HALF_L - 1.4 - rand() * 6.1);

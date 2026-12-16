@@ -23,24 +23,24 @@ export interface Vec3 {
   z: number;
 }
 
-export interface DomeSpec {
-  x: number;
-  z: number;
-  radius: number;
-}
-
 export interface StarSpec {
   x: number;
   z: number;
   wallSide: -1 | 1;
 }
 
-export const BOUNCE_DOMES: DomeSpec[] = [
-  { x: -6.4, z: -7.2, radius: 0.9 },
-  { x: 6.4, z: -7.2, radius: 0.9 },
-  { x: -6.4, z: 7.2, radius: 0.9 },
-  { x: 6.4, z: 7.2, radius: 0.9 },
-];
+// Centre each pad between the goal-width guide and Neo Court sideline.
+// Their longitudinal positions line up with the inner pair of wall markers.
+export const LANE_X = 6.8;
+export const NEO_SIDELINE_X = PITCH_HALF_W - 1.2;
+export const PAD_X = (LANE_X + NEO_SIDELINE_X) / 2;
+export const PAD_Z = 6.5;
+export const PAD_RADIUS = 1.08;
+export const PAD_COOLDOWN = 8;
+export const PAD_RESTORE = 0.45;
+export const STAMINA_PADS = [-PAD_Z, PAD_Z].flatMap(z =>
+  [-PAD_X, PAD_X].map(x => ({ x, z, radius: PAD_RADIUS })),
+);
 
 export const WALL_STARS: StarSpec[] = [
   { x: -PITCH_HALF_W + 0.15, z: -5.2, wallSide: -1 },

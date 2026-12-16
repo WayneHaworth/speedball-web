@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { padHeight } from './staminaPads.ts';
 import type { PlayerArchetype } from '../sim/constants.ts';
 
 // Forward speed in m/s that cancels the sole's backward travel during stance
@@ -132,7 +133,9 @@ class Plant {
     }
     // Evaluate stance on the authored stride. Let the knees absorb pelvis
     // compression without pushing the swing foot into the floor.
-    y += drop;
+    const sole = this.vertex(id);
+    const floorY = padHeight(sole.x, sole.z);
+    y += drop - floorY;
     const support = drop * (1 - THREE.MathUtils.smoothstep(y, 0.095, 0.24));
     const contact = weight * (1 - THREE.MathUtils.smoothstep(y, 0.045, 0.095));
     this.lift = Math.max(0, y - drop);
@@ -144,7 +147,7 @@ class Plant {
     goal.y += support;
     // During toe-off the longer Brawler boot can still intersect the court
     // after its ankle has risen. Release the anchor as the heel comes up.
-    const toeOff = running * THREE.MathUtils.smoothstep(goal.y, 0.23, 0.39);
+    const toeOff = running * THREE.MathUtils.smoothstep(goal.y - floorY, 0.23, 0.39);
     goal.y += (0.001 + 0.08 * toeOff - y) * contact;
     const grip = contact * (1 - toeOff);
 
@@ -167,7 +170,7 @@ class Plant {
     this.adjusted = true;
     solveLeg(this.thigh, this.shin, this.foot, goal);
     this.priorPoint.copy(this.vertex(id));
-    this.lift = Math.max(0, this.priorPoint.y);
+    this.lift = Math.max(0, this.priorPoint.y - padHeight(this.priorPoint.x, this.priorPoint.z));
     this.lastIndex = lock && grip > 0.5 ? id : -1;
   }
 }

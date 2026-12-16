@@ -267,7 +267,7 @@ export class GameHUD {
               <button class="hud-btn active" data-ground-opt="keyShadow" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="1. Single 2048px directional pitch shadow on keyLight">1. Key Shadow</button>
               <button class="hud-btn active" data-ground-opt="bootContact" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="2. Bone-tracked per-boot contact ovals, torso pool & ball shadow">2. Boot Contact</button>
               <button class="hud-btn active" data-ground-opt="charAo" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="3. Zero-cost boot-sole & armor-underside shader AO">3. Char Ground AO</button>
-              <button class="hud-btn active" data-ground-opt="floorAo" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="4. Zero-cost analytic floor AO under walls, domes, players & ball">4. Floor Contact AO</button>
+              <button class="hud-btn active" data-ground-opt="floorAo" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="4. Zero-cost analytic floor AO under walls, pads, players & ball">4. Floor Contact AO</button>
               <button class="hud-btn active" data-ground-opt="footDust" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="5. Subtle sprint foot-plant & dive-slide scuff dust">5. Footstep Dust</button>
               <button class="hud-btn" id="btn-ground-all" style="flex:1 1 46%;font-size:10.5px;padding:4px 5px;" title="Toggle all 5 grounding effects off or on at once for A/B comparison">All OFF</button>
             </div>

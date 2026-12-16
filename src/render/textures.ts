@@ -657,53 +657,6 @@ export function createLaserCurtainTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-const DIGIT_BITMAPS: number[][] = [
-  [0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e], // 0
-  [0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e], // 1
-  [0x0e, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1f], // 2
-  [0x0e, 0x11, 0x01, 0x06, 0x01, 0x11, 0x0e], // 3
-  [0x02, 0x06, 0x0a, 0x12, 0x1f, 0x02, 0x02], // 4
-  [0x1f, 0x10, 0x1e, 0x01, 0x01, 0x11, 0x0e], // 5
-  [0x0e, 0x10, 0x1e, 0x11, 0x11, 0x11, 0x0e], // 6
-  [0x1f, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08], // 7
-  [0x0e, 0x11, 0x11, 0x0e, 0x11, 0x11, 0x0e], // 8
-  [0x0e, 0x11, 0x11, 0x0f, 0x01, 0x02, 0x0c], // 9
-];
-
-const holoDigitCache = new Map<number, THREE.CanvasTexture>();
-
-export function getHoloDigitTexture(digit: number): THREE.CanvasTexture {
-  const d = ((digit % 10) + 10) % 10;
-  const cached = holoDigitCache.get(d);
-  if (cached) return cached;
-
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 160;
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, 128, 160);
-
-  const rows = DIGIT_BITMAPS[d];
-  const cellW = 18;
-  const cellH = 18;
-  const ox = (128 - 5 * cellW) * 0.5;
-  const oy = (160 - 7 * cellH) * 0.5;
-
-  ctx.fillStyle = '#eef8ff';
-  for (let r = 0; r < 7; r++) {
-    for (let col = 0; col < 5; col++) {
-      if ((rows[r] >> (4 - col)) & 1) {
-        ctx.fillRect(ox + col * cellW + 2, oy + r * cellH + 2, cellW - 4, cellH - 4);
-      }
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  holoDigitCache.set(d, tex);
-  return tex;
-}
-
 /**
  * Recolors cobalt-blue armor pixels on Tripo character albedo maps to Revolver Crimson
  * while preserving natural bare skin tones and dark matte undersuit!

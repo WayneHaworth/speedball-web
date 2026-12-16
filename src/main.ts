@@ -687,7 +687,6 @@ async function bootstrap(): Promise<void> {
     for (const ev of frameEvents) {
       if (ev.text) hud.showBanner(ev.text, ev.color ?? '#ffe040', ev.type === 'goal' ? 1.8 : 1.0);
       if (ev.type === 'goal') cameraRig.addShake(0.95);
-      else if (ev.type === 'dome') cameraRig.addShake(0.28);
       else if (ev.type === 'warp') cameraRig.addShake(0.35);
       else if (ev.type === 'volley') {
         cameraRig.addShake(ev.heavy ? 0.55 : 0.28);
@@ -733,7 +732,7 @@ async function bootstrap(): Promise<void> {
 
     // Update Arena, Ball, Lighting, Sparks & Foreground Goal/Wall Cutaway Targets
     arena.setScoreboard(renderSnap.scoreBlue, renderSnap.scoreRed);
-    arena.update(dt, renderSnap.ball, renderSnap.domeHits, renderSnap.starOwners, frameEvents, renderSnap.players, localPlayer.id);
+    arena.update(dt, renderSnap.ball, renderSnap.padCooldowns, renderSnap.starOwners, frameEvents, renderSnap.players, localPlayer.id);
 
     // Gamepad Right Stick camera orbit/pitch + D-Pad Up/Down zoom + R3 click reset (silky per-frame!)
     const activePads = getActiveGamepads();

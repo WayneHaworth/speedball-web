@@ -29,7 +29,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl';
-import { BOUNCE_DOMES, GOAL_HALF_W, PITCH_HALF_L, PITCH_HALF_W } from '../sim/constants.ts';
+import { STAMINA_PADS, LANE_X, NEO_SIDELINE_X, PAD_Z, GOAL_HALF_W, PITCH_HALF_L, PITCH_HALF_W } from '../sim/constants.ts';
 import type { BallState, PlayerState } from '../sim/types.ts';
 import { GROUNDING_DEFAULTS, STEEL_DEFAULTS } from './arenaDefaults.ts';
 
@@ -205,7 +205,7 @@ export class DeckFloor {
 
   /**
    * Analytic contact AO for both court finishes covers
-   * perimeter walls, goal jambs, 4 bounce domes, and the 10 dynamic player + ball occluders.
+   * perimeter walls, goal jambs, 4 stamina pads, and the 10 dynamic player + ball occluders.
    */
   private buildContactAo(p: AnyNode): AnyNode {
     const occArr = uniformArray(this.occluderVecs, 'vec4');
@@ -225,10 +225,10 @@ export class DeckFloor {
       }
     }
 
-    // 4 Bounce Dome base contact AO (kills bright sky sheen peeking under rubber gear lugs)
-    for (const d of BOUNCE_DOMES) {
-      const domeDist = max(float(0), length(p.sub(vec2(d.x, d.z))).sub(d.radius * 0.94));
-      contactAo = contactAo.mul(float(1).sub(exp(domeDist.mul(-3.2)).mul(0.62)));
+    // Tight ambient occlusion around the four pad rims
+    for (const d of STAMINA_PADS) {
+      const padDist = max(float(0), length(p.sub(vec2(d.x, d.z))).sub(d.radius - 0.009));
+      contactAo = contactAo.mul(float(1).sub(exp(padDist.mul(-10)).mul(0.72)));
     }
 
     // Dynamic soft sky-occlusion pool under each player and the steel ball (updated via uniformArray)
@@ -293,7 +293,7 @@ export class DeckFloor {
     const nTopX = -halfH / el;
     const nTopY = (baseX - tipX) / el;
     for (const side of [-1, 1]) {
-      for (const tz of [-13.5, -6.5, 6.5, 13.5]) {
+      for (const tz of [-13.5, -PAD_Z, PAD_Z, 13.5]) {
         const tx = side * (PITCH_HALF_W - 0.85);
         const lq = vec2(p.x.sub(tx).mul(side), p.y.sub(tz));
         const rel = lq.sub(vec2(tipX, 0));
@@ -420,7 +420,7 @@ export class DeckFloor {
     const roughFactor = u.roughScale.div(0.45);
 
     // Sleek high-contrast dark graphite-indigo court (#1b2130) + darker outer apron (#141925)
-    const courtHalfW = PITCH_HALF_W - 1.2;
+    const courtHalfW = NEO_SIDELINE_X;
     const courtHalfL = PITCH_HALF_L - 1.2;
     const borderD = max(abs(p.x).sub(courtHalfW), abs(p.y).sub(courtHalfL));
     const insideCourt = aa(borderD);
@@ -452,7 +452,7 @@ export class DeckFloor {
     const centerGraphic = aa(abs(rCenter.sub(1.55)).sub(0.032)).mul(0.24);
 
     // Subtle hairline longitudinal lane guides at |x| = 6.8 (aligned with crease widths)
-    const laneGuide = aa(abs(abs(p.x).sub(6.8)).sub(0.025))
+    const laneGuide = aa(abs(abs(p.x).sub(LANE_X)).sub(0.025))
       .mul(insideCourt)
       .mul(float(1).sub(max(m.northCreaseFill, m.southCreaseFill)))
       .mul(0.14);

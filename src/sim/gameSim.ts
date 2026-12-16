@@ -5,7 +5,9 @@ import {
   BALL_GROUND_DRAG,
   BALL_RADIUS,
   BALL_WALL_BOUNCE,
-  BOUNCE_DOMES,
+  STAMINA_PADS,
+  PAD_COOLDOWN,
+  PAD_RESTORE,
   GOAL_HALF_W,
   GOAL_HEIGHT,
   MATCH_LENGTH,
@@ -253,26 +255,6 @@ export function raycastPitch2D(
     }
   }
 
-  for (const dome of BOUNCE_DOMES) {
-    const r = dome.radius + BALL_RADIUS;
-    const ocx = ox - dome.x;
-    const ocz = oz - dome.z;
-    const b = ocx * dx + ocz * dz;
-    const disc = b * b - (ocx * ocx + ocz * ocz - r * r);
-    if (disc > 0) {
-      const td = -b - Math.sqrt(disc);
-      if (td > 0.05 && td < bestT) {
-        bestT = td;
-        const hpx = ox + dx * td;
-        const hpz = oz + dz * td;
-        const len = Math.hypot(hpx - dome.x, hpz - dome.z) || 1;
-        bestNx = (hpx - dome.x) / len;
-        bestNz = (hpz - dome.z) / len;
-        didHit = true;
-      }
-    }
-  }
-
   return { didHit, t: bestT, nx: bestNx, nz: bestNz };
 }
 
@@ -371,7 +353,7 @@ function acceleratePlayer(
 /**
  * Shared client-side prediction step for a human-controlled player.
  * Mirrors GameSim.stepPlayer + processHumanInput kinematics exactly (movement,
- * aiming/charging, dive launch/slide, dome collision, pitch clamping, facing/yaw)
+ * aiming/charging, dive launch/slide, pitch clamping, facing/yaw)
  * so remote guests get 0ms local input response with minimal reconciliation error!
  */
 export function predictLocalPlayerStep(
@@ -428,21 +410,6 @@ export function predictLocalPlayerStep(
   p.x += p.vx * dt;
   p.z += p.vz * dt;
 
-  // Collide smoothly with Bounce Domes
-  for (const dome of BOUNCE_DOMES) {
-    const dx = p.x - dome.x;
-    const dz = p.z - dome.z;
-    const dist = Math.hypot(dx, dz);
-    const minD = dome.radius + 0.52;
-    if (dist < minD && dist > 0.0001) {
-      const nx = dx / dist;
-      const nz = dz / dist;
-      p.x = dome.x + nx * minD;
-      p.z = dome.z + nz * minD;
-    }
-  }
-
-  // Clamp inside pitch bounds
   p.x = clamp(p.x, -PITCH_HALF_W + 0.65, PITCH_HALF_W - 0.65);
   p.z = clamp(p.z, -PITCH_HALF_L + 0.65, PITCH_HALF_L - 0.65);
 
@@ -478,7 +445,7 @@ export class GameSim {
   nextKickoffTeam: -1 | 0 | 1 = -1;
   matchOver = false;
 
-  domeHits: number[] = BOUNCE_DOMES.map(() => 0);
+  readonly padCooldowns = STAMINA_PADS.map(() => 0);
   starOwners: number[] = WALL_STARS.map(() => -1);
   teamPassCooldown: [number, number] = [0, 0];
   private lastThrowerId = -1;
@@ -563,10 +530,6 @@ export class GameSim {
       aiShotChargeTimer: 0,
       aiShotDirX: 0,
       aiShotDirZ: fz,
-      aiStuckTimer: 0,
-      aiLastX: slot.homeX,
-      aiLastZ: slot.homeZ,
-      aiDetourSide: slot.id % 2 === 0 ? 1 : -1,
     };
   }
 
@@ -661,7 +624,7 @@ export class GameSim {
     this.scoreRed = 0;
     this.multiplierTeam = -1;
     this.multiplierTimer = 0;
-    this.domeHits.fill(0);
+    this.padCooldowns.fill(0);
     this.starOwners.fill(-1);
     this.teamPassCooldown = [0, 0];
     this.lastThrowerId = -1;
@@ -725,7 +688,7 @@ export class GameSim {
     this.kickoffPause = 0;
     this.nextKickoffTeam = -1;
     this.matchOver = false;
-    this.domeHits.fill(0);
+    this.padCooldowns.fill(0);
     this.starOwners.fill(-1);
     this.teamPassCooldown = [0, 0];
     this.lastThrowerId = -1;
@@ -857,8 +820,6 @@ export class GameSim {
     p.aimX = p.facingX;
     p.aimZ = p.facingZ;
     p.yaw = Math.atan2(-p.facingX, -p.facingZ);
-    p.aiLastX = p.homeX;
-    p.aiLastZ = p.homeZ;
   }
 
   step(dt: number, inputs: Map<string, HumanInput>): SimSnapshot {
@@ -924,11 +885,35 @@ export class GameSim {
 
     // Soft player-to-player body separation so players don't stack inside each other
     this.resolvePlayerSeparations();
+    if (!this.matchOver && this.kickoffPause <= 0) this.updatePads(dt);
 
     // Update steel ball physics + arena collisions + post-throw aftertouch curve
     this.stepBall(dt, inputs);
 
     return this.getSnapshot();
+  }
+
+  // Only the host awards shared pickups. A full player leaves the pad available.
+  private updatePads(dt: number): void {
+    for (const [i, pad] of STAMINA_PADS.entries()) {
+      this.padCooldowns[i] = Math.max(0, this.padCooldowns[i] - dt);
+      if (this.padCooldowns[i] > 0) continue;
+      let winner: PlayerState | undefined;
+      let nearest = pad.radius ** 2;
+      for (const p of this.players) {
+        if (p.stamina >= 1 || p.stunTimer > 0 || p.tackleTimer > 0 || p.tackleWhiffed) continue;
+        const distance = (p.x - pad.x) ** 2 + (p.z - pad.z) ** 2;
+        if (distance < nearest) {
+          winner = p;
+          nearest = distance;
+        }
+      }
+      if (!winner) continue;
+      winner.stamina = Math.min(1, winner.stamina + PAD_RESTORE);
+      winner.exhaustTimer = 0;
+      this.padCooldowns[i] = PAD_COOLDOWN;
+      this.pendingEvents.push({ type: 'pad', index: i, team: winner.team, x: pad.x, z: pad.z });
+    }
   }
 
   getSnapshot(): SimSnapshot {
@@ -946,7 +931,7 @@ export class GameSim {
       multiplierTimer: this.multiplierTimer,
       kickoffPause: this.kickoffPause,
       matchOver: this.matchOver,
-      domeHits: [...this.domeHits],
+      padCooldowns: [...this.padCooldowns],
       starOwners: [...this.starOwners],
       ball: { ...this.ball },
       players: this.players.map((p) => ({ ...p })),
@@ -1082,20 +1067,6 @@ export class GameSim {
 
     p.x += p.vx * dt;
     p.z += p.vz * dt;
-
-    // Collide smoothly with Bounce Domes
-    for (const dome of BOUNCE_DOMES) {
-      const dx = p.x - dome.x;
-      const dz = p.z - dome.z;
-      const dist = Math.hypot(dx, dz);
-      const minD = dome.radius + 0.52;
-      if (dist < minD && dist > 0.0001) {
-        const nx = dx / dist;
-        const nz = dz / dist;
-        p.x = dome.x + nx * minD;
-        p.z = dome.z + nz * minD;
-      }
-    }
 
     // Clamp inside pitch bounds
     p.x = clamp(p.x, -PITCH_HALF_W + 0.65, PITCH_HALF_W - 0.65);
@@ -1656,7 +1627,7 @@ export class GameSim {
 
       // 1B. Telegraphed charged shot in scoring range
       if (distGoal < 14.2 && p.aiHoldTimer <= 0.35 && p.aiThinkTimer <= 0) {
-        const aimX = this.pickOpenGoalX(p, attackGoalZ);
+        const aimX = randRange(-GOAL_HALF_W * 0.72, GOAL_HALF_W * 0.72);
         const sx = aimX - p.x;
         const sz = attackGoalZ - p.z;
         const sl = Math.hypot(sx, sz) || 1;
@@ -1689,11 +1660,11 @@ export class GameSim {
         }
       }
 
-      // 1D. Drive toward goal while weaving around defenders & domes
+      // 1D. Drive toward goal while weaving around defenders
       const dx = fwdX * 1.35 + evadeX;
       const dz = fwdZ * 1.35 + evadeZ;
       const dl = Math.hypot(dx, dz) || 1;
-      return this.steerAroundObstacles(p, dx / dl, dz / dl, dt);
+      return this.steerAroundObstacles(p, dx / dl, dz / dl);
     }
 
     // CASE 2: DEDICATED KEEPER AI
@@ -1705,7 +1676,7 @@ export class GameSim {
         const dx = this.ball.x - p.x;
         const dz = this.ball.z - p.z;
         const d = Math.hypot(dx, dz);
-        return d > 0.2 ? this.steerAroundObstacles(p, dx / d, dz / d, dt) : { x: 0, z: 0 };
+        return d > 0.2 ? this.steerAroundObstacles(p, dx / d, dz / d) : { x: 0, z: 0 };
       }
 
       // If an opposing carrier marches right into the keeper's box, rush and tackle them!
@@ -1718,7 +1689,7 @@ export class GameSim {
           startTackle(p, kx / kd, kz / kd);
           return { x: 0, z: 0 };
         }
-        return kd > 0.25 ? this.steerAroundObstacles(p, kx / kd, kz / kd, dt) : { x: 0, z: 0 };
+        return kd > 0.25 ? this.steerAroundObstacles(p, kx / kd, kz / kd) : { x: 0, z: 0 };
       }
 
       let targetX = clamp(this.ball.x * 0.72, -GOAL_HALF_W + 0.55, GOAL_HALF_W - 0.55);
@@ -1756,8 +1727,7 @@ export class GameSim {
         distC < eligibleRange &&
         carrier.pickupGraceTimer <= 0.1 &&
         p.tackleCooldown <= 0 &&
-        p.aiThinkTimer <= 0 &&
-        (distC < 1.9 || !this.isBlockedByDome(p.x, p.z, carrier.x, carrier.z, 0.5))
+        p.aiThinkTimer <= 0
       ) {
         // Lead slightly on moving carriers; aim straight at body when point-blank
         const leadT = distC < 1.8 ? 0.04 : 0.15;
@@ -1776,7 +1746,7 @@ export class GameSim {
       const dx = (carrier ? carrier.x : this.ball.x) - p.x;
       const dz = (carrier ? carrier.z : this.ball.z) - p.z;
       const distB = Math.hypot(dx, dz);
-      return distB > 0.25 ? this.steerAroundObstacles(p, dx / distB, dz / distB, dt) : { x: 0, z: 0 };
+      return distB > 0.25 ? this.steerAroundObstacles(p, dx / distB, dz / distB) : { x: 0, z: 0 };
     }
 
     // CASE 4: 3-LANE ATTACKING TRIANGLE / DEFENSIVE SHAPE
@@ -1814,57 +1784,26 @@ export class GameSim {
     const dx = tx - p.x;
     const dz = tz - p.z;
     const d = Math.hypot(dx, dz);
-    return d > 1.1 ? this.steerAroundObstacles(p, dx / d, dz / d, dt) : { x: 0, z: 0 };
+    return d > 1.1 ? this.steerAroundObstacles(p, dx / d, dz / d) : { x: 0, z: 0 };
   }
 
   private steerAroundObstacles(
     p: PlayerState,
     dirX: number,
     dirZ: number,
-    dt: number,
   ): { x: number; z: number } {
-    const moved = Math.hypot(p.x - p.aiLastX, p.z - p.aiLastZ);
-    p.aiLastX = p.x;
-    p.aiLastZ = p.z;
-    if (moved < 0.03) {
-      p.aiStuckTimer += dt;
-      if (p.aiStuckTimer > 0.35) {
-        p.aiDetourSide = -p.aiDetourSide;
-        p.aiStuckTimer = 0;
-      }
-    } else {
-      p.aiStuckTimer = Math.max(0, p.aiStuckTimer - dt * 2.0);
-    }
-
     let sx = dirX;
     let sz = dirZ;
 
-    for (const dome of BOUNCE_DOMES) {
-      const avoidR = dome.radius + 1.15;
-      const tcx = dome.x - p.x;
-      const tcz = dome.z - p.z;
-      const dist = Math.hypot(tcx, tcz);
-      if (dist < avoidR + 3.2 && dist > 0.001) {
-        const fproj = tcx * dirX + tcz * dirZ;
-        if (fproj > -0.4) {
-          const pdist = Math.abs(tcx * -dirZ + tcz * dirX);
-          if (pdist < avoidR) {
-            const cross = dirX * tcz - dirZ * tcx;
-            let side = cross > 0 ? -1 : 1;
-            if (Math.abs(cross) < 0.25) {
-              side = (p.x > 0 ? -1 : 1) * p.aiDetourSide;
-            }
-            const tanX = -dirZ * side;
-            const tanZ = dirX * side;
-            const awayX = -tcx / dist;
-            const awayZ = -tcz / dist;
-            const urg = clamp(1 - (dist - avoidR) / 3.2, 0.25, 1.0);
-            const avX = tanX * 1.45 + awayX * 0.85;
-            const avZ = tanZ * 1.45 + awayZ * 0.85;
-            const avL = Math.hypot(avX, avZ) || 1;
-            sx += (avX / avL) * urg * 2.6;
-            sz += (avZ / avL) * urg * 2.6;
-          }
+    // A tired wing can bend an existing route towards a charged pad.
+    if (p.stamina < 0.55 && p.role !== 'keeper') {
+      for (const [i, pad] of STAMINA_PADS.entries()) {
+        if (this.padCooldowns[i] > 0) continue;
+        const dx = pad.x - p.x, dz = pad.z - p.z;
+        const d = Math.hypot(dx, dz);
+        if (d > pad.radius && d < 5 && dx * dirX + dz * dirZ > 0.72 * d) {
+          sx += 2 * dx / d;
+          sz += 2 * dz / d;
         }
       }
     }
@@ -1911,7 +1850,6 @@ export class GameSim {
       }
       const dist = Math.hypot(p.x - mate.x, p.z - mate.z);
       if (dist < 4.5 || dist > 23.0) continue;
-      if (this.isBlockedByDome(p.x, p.z, mate.x, mate.z, 0.55)) continue;
       const progress = myGoalDist - Math.abs(attackGoalZ - mate.z);
       if (!underPressure && progress < 4.5) continue;
       if (underPressure && progress < -1.5) continue;
@@ -1930,29 +1868,6 @@ export class GameSim {
       }
     }
     return best;
-  }
-
-  private pickOpenGoalX(p: PlayerState, attackGoalZ: number): number {
-    for (const cx of [-2.4, 0.0, 2.4]) {
-      if (!this.isBlockedByDome(p.x, p.z, cx, attackGoalZ, 0.5)) {
-        return cx + randRange(-0.45, 0.45);
-      }
-    }
-    return randRange(-GOAL_HALF_W * 0.72, GOAL_HALF_W * 0.72);
-  }
-
-  private isBlockedByDome(ax: number, az: number, bx: number, bz: number, pad: number): boolean {
-    const abx = bx - ax;
-    const abz = bz - az;
-    const lenSq = abx * abx + abz * abz;
-    if (lenSq < 0.01) return false;
-    for (const dome of BOUNCE_DOMES) {
-      const t = clamp(((dome.x - ax) * abx + (dome.z - az) * abz) / lenSq, 0, 1);
-      const cx = ax + abx * t;
-      const cz = az + abz * t;
-      if (Math.hypot(cx - dome.x, cz - dome.z) < dome.radius + pad) return true;
-    }
-    return false;
   }
 
   private isClosestFieldTeammateToBall(p: PlayerState): boolean {
@@ -2146,39 +2061,6 @@ export class GameSim {
       }
     }
 
-    // 6. Bounce Domes
-    for (let i = 0; i < BOUNCE_DOMES.length; i++) {
-      const d = BOUNCE_DOMES[i];
-      const r = d.radius + BALL_RADIUS;
-      const dx = this.ball.x - d.x;
-      const dz = this.ball.z - d.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < r && this.ball.y < 1.55) {
-        this.clearAftertouch();
-        const nx = dist > 0.001 ? dx / dist : 1;
-        const nz = dist > 0.001 ? dz / dist : 0;
-        this.ball.x = d.x + nx * (r + 0.05);
-        this.ball.z = d.z + nz * (r + 0.05);
-        const spd = clamp(Math.hypot(this.ball.vx, this.ball.vz) * 1.18, 17.5, 29.0);
-        this.ball.vx = nx * spd;
-        this.ball.vz = nz * spd;
-        this.ball.vy = Math.max(this.ball.vy, 2.2);
-        this.domeHits[i] = (this.domeHits[i] + 1) % 10;
-        const touchTeam = this.ball.lastTouchTeam;
-        const pts = touchTeam === 0 || touchTeam === 1 ? this.awardPoints(touchTeam, 2) : 0;
-        this.pendingEvents.push({
-          type: 'dome',
-          index: i,
-          team: this.ball.lastTouchTeam,
-          x: d.x,
-          y: 1.25,
-          z: d.z,
-          points: pts,
-          text: pts > 0 ? `DOME! +${pts}` : undefined,
-          color: '#ffc733',
-        });
-      }
-    }
   }
 
   private awardPoints(team: 0 | 1, basePts: number): number {

@@ -4,6 +4,7 @@ import {
   acos, cameraWorldMatrix, clamp, dot, materialColor, mix, modelPosition,
   mrt, positionWorld, smoothstep, uniform, vec3,
 } from 'three/tsl';
+import { padHeight } from './staminaPads.ts';
 import type { PlayerArchetype } from '../sim/constants.ts';
 import type { PlayerState } from '../sim/types.ts';
 
@@ -256,6 +257,8 @@ export class PlayerIndicator {
   ): void {
     this.elapsed += dt;
 
+    // Keep the whole ring readable as the leading edge crosses a raised rim.
+    this.root.position.y = padHeight(state.x, state.z, 1.15) - padHeight(state.x, state.z);
     this.root.visible = this.display === 'all' || (this.display === 'active' && isLocalHuman);
     this.unselectedRing.visible = !isLocalHuman;
     this.selectedGroup.visible = isLocalHuman;

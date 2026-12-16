@@ -88,10 +88,6 @@ export interface PlayerState {
   aiShotChargeTimer: number;
   aiShotDirX: number;
   aiShotDirZ: number;
-  aiStuckTimer: number;
-  aiLastX: number;
-  aiLastZ: number;
-  aiDetourSide: number;
 }
 
 export interface BallState {
@@ -114,7 +110,7 @@ export interface BallState {
 }
 
 export interface SimEvent {
-  type: 'goal' | 'dome' | 'star' | 'multiplier' | 'warp' | 'tackle' | 'throw' | 'volley' | 'banner';
+  type: 'goal' | 'pad' | 'star' | 'multiplier' | 'warp' | 'tackle' | 'throw' | 'volley' | 'banner';
   team?: number;
   index?: number;
   x?: number;
@@ -139,7 +135,7 @@ export interface SimSnapshot {
   multiplierTimer: number;
   kickoffPause: number;
   matchOver: boolean;
-  domeHits: number[];
+  padCooldowns: number[];
   starOwners: number[];
   ball: BallState;
   players: PlayerState[];

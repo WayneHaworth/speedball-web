@@ -28,7 +28,7 @@ That exchange is a design target. The timing, the space to make the pass and the
 | Make teammates matter | A Brawler can draw pressure and open a lane. A Striker can exploit it. Both should have a reason to pass, and both should be dangerous with the ball. |
 | Reward invention | A bank shot, a sliding scoop or a late bend on a throw should feel repeatable with practice. Players should be able to explain how they pulled it off. |
 
-In the prototype, each side fields a forward, two wings and a keeper. Matches last two minutes. Goals are the main prize, and the bounce domes offer another way to score. Match length, scoring values, team composition and assists are open to change as we play.
+In the prototype, each side fields a forward, two wings and a keeper. Matches last two minutes. Goals are the main prize. Four shared stamina pads give players a reason to break wide and leave a direct route to goal. Match length, scoring values, team composition and assists are open to change as we play.
 
 ## Art direction
 
@@ -63,7 +63,7 @@ The game runs in Three.js with WebGPU and a WebGL2 fallback. Protect input respo
 
 Push the contrast between the broad, top-heavy Brawler and the lean, quick Striker. Give them different ways of waiting for the ball. A Brawler plants their feet and braces for contact. A Striker shifts their weight, ready to cut. Watch the boots during turns, stops and recoveries. Sliding feet can make even the heaviest character feel weightless.
 
-Use the bounce domes to establish how this league builds its equipment. A recessed mounting plate, a replaceable impact collar and a brief mechanical response on contact would explain what the dome does before anyone reads a rule. Keep the counter visible above it.
+Centre the four stamina pads in the outside lanes, aligned with the inner wall markers. Graphite coils sit under glass inside a bevelled rim. A full mint ring means the pad is ready. On contact, light moves through the coils, the player's stamina band fills and the pad goes dark. The six segments relight in sequence. Players and the ball can cross freely.
 
 ### Broadcast and sound
 
@@ -92,6 +92,6 @@ Develop original clubs, athletes, equipment and league graphics. A good test of 
 
 If one choice wins every time, change one thing and replay the situation. Start with the space between players, the time a missed tackle costs or how quickly a pass reaches its target. Keep the change that produces a more interesting second attempt.
 
-For the next art pass, prioritise grounded movement and contact, then give the domes a physical connection to the floor. A reactive crowd and original league branding are the biggest opportunities to turn the empty venue into a match-day broadcast.
+Watch for sliding boots, disappearing player rings and unreadable charge states as players cross the pads. A reactive crowd and original league branding are the biggest opportunities to turn the empty venue into a match-day broadcast.
 
 Revisit this brief when playtesting changes our minds. Record the play that convinced us.

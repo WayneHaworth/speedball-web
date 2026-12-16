@@ -27,6 +27,7 @@ import {
   raycastPitch2D,
 } from '../sim/gameSim.ts';
 import type { PlayerState } from '../sim/types.ts';
+import { padHeight } from './staminaPads.ts';
 import { MovementInertia } from './movementInertia.ts';
 import { FootPlant, runPlaybackRate } from './footPlant.ts';
 import { GROUNDING_DEFAULTS } from './arenaDefaults.ts';
@@ -867,7 +868,7 @@ export class PlayerRigView {
     indicatorStyle: IndicatorStyle = 'chevron',
     onFootDust?: (x: number, z: number, vx: number, vz: number, scale: number, count?: number) => void,
   ): void {
-    this.root.position.set(state.x, 0, state.z);
+    this.root.position.set(state.x, padHeight(state.x, state.z), state.z);
     this.root.rotation.y = state.yaw;
 
     // Update thin team ring + high-visibility selected-player indicator & volley stance pulse
@@ -980,7 +981,7 @@ export class PlayerRigView {
     const baseBodyW = isBrawler ? 1.65 : 1.28;
     const baseBodyL = isBrawler ? 1.48 : 1.18;
     const bodySpread = isDivingOrDown ? 1.32 : 1.0;
-    this.bodyShadow.position.set(hipsX, 0.006, hipsZ);
+    this.bodyShadow.position.set(hipsX, padHeight(hipsX, hipsZ) + 0.006, hipsZ);
     this.bodyShadow.rotation.y = state.yaw;
     this.bodyShadow.scale.set(baseBodyW * bodySpread, 1, baseBodyL * bodySpread);
     this.bodyShadowStrength.value = isDivingOrDown ? 0.54 : Math.max(0.32, Math.min(0.46, 0.44 / (0.65 + hipsY * 0.4)));
@@ -1019,12 +1020,12 @@ export class PlayerRigView {
         }
         if (!planting) {
           const y = toe ? Math.min(this.tmpFootW.y, this.tmpToeW.y) : this.tmpFootW.y;
-          lift = Math.max(0, y - this.restFootY);
+          lift = Math.max(0, y - this.restFootY - padHeight(cx, cz));
         }
       }
 
       const spread = 1.0 + Math.min(0.55, lift * 1.15);
-      mesh.position.set(cx, 0.008, cz);
+      mesh.position.set(cx, padHeight(cx, cz) + 0.008, cz);
       mesh.rotation.y = bootYaw;
       mesh.scale.set(bootW * spread, 1, bootL * spread);
       strUniform.value = 0.86 / (1.0 + lift * 4.2);

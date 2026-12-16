@@ -1,6 +1,7 @@
+import { createStaminaPads, padHeight } from './staminaPads.ts';
 import { CourtWear } from './courtWear.ts';
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, SpriteNodeMaterial } from 'three/webgpu';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import {
   Break,
   Fn,
@@ -26,7 +27,6 @@ import {
 } from 'three/tsl';
 import {
   BALL_RADIUS,
-  BOUNCE_DOMES,
   GOAL_DEPTH,
   GOAL_HALF_W,
   GOAL_HEIGHT,
@@ -49,19 +49,10 @@ import {
   createLaserCurtainTexture,
   createLedRibbonTexture,
   createSoftSmokeTexture,
-  getHoloDigitTexture,
 } from './textures.ts';
 
 export type GoalStyle = 'hex' | 'cage' | 'gate';
 export type ArenaTheme = 'harbor' | 'rink' | 'open';
-
-interface DomeVisual {
-  group: THREE.Group;
-  eyeMat: THREE.MeshStandardMaterial;
-  holoSprite: THREE.Sprite;
-  flash: number;
-  lastHits: number;
-}
 
 interface SparkParticle {
   mesh: THREE.Mesh;
@@ -98,7 +89,7 @@ export class ArenaScene {
   private ballSpotCur = new THREE.Vector3(0, 0, 0);
   private ballSpotBaseColor = new THREE.Color('#fff1dc');
   private ballSpotTeamAuto = false;
-  private domes: DomeVisual[] = [];
+  private readonly pads: ReturnType<typeof createStaminaPads>;
   private indoorWallsGroup = new THREE.Group();
   private stadiumBowlGroup = new THREE.Group();
   private openPitchGroup = new THREE.Group();
@@ -231,8 +222,7 @@ export class ArenaScene {
     this.harborArena = new HarborArena(this.group, this.wear);
     this.setArenaTheme('harbor');
 
-    // 4. 4 Treaded Bounce Domes + Holographic Pixel Score Counters
-    this.buildBounceDomes();
+    this.pads = createStaminaPads(this.group);
 
     // (Wall Stars & Midfield Warp Portals removed to keep perimeter walls clean and unobstructed!)
 
@@ -550,6 +540,7 @@ export class ArenaScene {
   }
 
   updateStandVisibility(camera: THREE.Vector3): void {
+    this.pads.reflect(camera);
     if (this.harborArena.group.visible) this.harborArena.grandstand?.updateVisibility(camera);
   }
 
@@ -562,60 +553,6 @@ export class ArenaScene {
     for (const g of this.goalHexGroups) g.visible = style === 'hex';
     for (const g of this.goalCageGroups) g.visible = style === 'cage';
     for (const g of this.goalGateGroups) g.visible = style === 'gate';
-  }
-
-  private buildBounceDomes(): void {
-    // Rubbery tyre-style bumpers (matte, dark) like the reference arena
-    const drumMat = new THREE.MeshStandardMaterial({ color: 0x2a313b, metalness: 0.25, roughness: 0.72 });
-    const lugMat = new THREE.MeshStandardMaterial({ color: 0x1b2028, metalness: 0.08, roughness: 0.9 });
-
-    for (const d of BOUNCE_DOMES) {
-      const g = new THREE.Group();
-      g.position.set(d.x, 0, d.z);
-
-      const drum = new THREE.Mesh(new THREE.CylinderGeometry(d.radius * 0.74, d.radius * 1.02, 0.92, 20), drumMat);
-      drum.position.y = 0.46;
-      drum.castShadow = true;
-      drum.receiveShadow = true;
-      g.add(drum);
-
-      // Industrial angled rubber treads around perimeter
-      for (let k = 0; k < 10; k++) {
-        const a = (k / 10) * Math.PI * 2;
-        const lug = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.54, 0.24), lugMat);
-        lug.position.set(Math.cos(a) * (d.radius * 0.88), 0.42, Math.sin(a) * (d.radius * 0.88));
-        lug.rotation.y = -a;
-        lug.rotation.x = 0.22;
-        g.add(lug);
-      }
-
-      // Glowing top eye disc (HDR emissive so it blooms cleanly above threshold!)
-      const eyeMat = new THREE.MeshStandardMaterial({
-        color: 0x9ce8ff,
-        emissive: new THREE.Color(0x52c8ff),
-        emissiveIntensity: 3.4,
-        roughness: 0.2,
-      });
-      const eye = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.06, 16), eyeMat);
-      eye.position.y = 0.94;
-      g.add(eye);
-
-      // The counter is UI. Only the physical lamp underneath contributes to bloom.
-      const holoMat = new SpriteNodeMaterial({
-        map: getHoloDigitTexture(0),
-        color: new THREE.Color(0x9ceeff),
-        transparent: true,
-        depthWrite: false,
-      });
-      holoMat.mrtNode = mrt({ emissive: vec4(0, 0, 0, output.a) });
-      const holo = new THREE.Sprite(holoMat);
-      holo.position.y = 1.65;
-      holo.scale.set(0.85, 1.05, 1);
-      g.add(holo);
-
-      this.group.add(g);
-      this.domes.push({ group: g, eyeMat, holoSprite: holo, flash: 0, lastHits: 0 });
-    }
   }
 
   spawnSparks(x: number, y: number, z: number, count: number, colorHex: number, speed = 8.5): void {
@@ -667,7 +604,7 @@ export class ArenaScene {
   update(
     dt: number,
     ball: BallState,
-    domeHits: number[],
+    padCooldowns: number[],
     _starOwners: number[],
     events: SimEvent[],
     players: PlayerState[] = [],
@@ -683,11 +620,13 @@ export class ArenaScene {
     this.ledTex.offset.x = (this.time * 0.12) % 1;
 
     // Update Ball mesh + dynamic ground contact shadow + fiery comet trail when thrown fast
-    this.ballMesh.position.set(ball.x, ball.y, ball.z);
-    this.ballGlow.position.set(ball.x, ball.y + 0.15, ball.z);
-    const ballAlt = Math.max(0, ball.y - BALL_RADIUS);
+    const floorY = padHeight(ball.x, ball.z);
+    const ballY = ball.carrierId >= 0 ? ball.y + floorY : Math.max(ball.y, BALL_RADIUS + floorY);
+    this.ballMesh.position.set(ball.x, ballY, ball.z);
+    this.ballGlow.position.set(ball.x, ballY + 0.15, ball.z);
+    const ballAlt = Math.max(0, ballY - floorY - BALL_RADIUS);
     const bScale = 0.72 + ballAlt * 0.42;
-    this.ballShadowMesh.position.set(ball.x, 0.007, ball.z);
+    this.ballShadowMesh.position.set(ball.x, floorY + 0.007, ball.z);
     this.ballShadowMesh.scale.set(bScale, bScale, 1);
     this.ballShadowStrength.value = 0.80 / (1 + ballAlt * 1.45);
 
@@ -761,28 +700,12 @@ export class ArenaScene {
       this.ballSpot.color.lerp(this.ballSpotBaseColor, Math.min(1, dt * 10.0));
     }
 
-    // Update Bounce Domes holo counters & flash
-    for (let i = 0; i < this.domes.length; i++) {
-      const d = this.domes[i];
-      if (domeHits[i] !== d.lastHits) {
-        d.lastHits = domeHits[i];
-        d.flash = 1.0;
-        (d.holoSprite.material as THREE.SpriteMaterial).map = getHoloDigitTexture(domeHits[i]);
-      }
-      if (d.flash > 0) {
-        d.flash = Math.max(0, d.flash - dt * 3.5);
-        d.eyeMat.emissiveIntensity = 3.4 + d.flash * 7.0;
-        const s = 1 + d.flash * 0.08;
-        d.group.scale.set(s, 1 + d.flash * 0.04, s);
-      }
-    }
+    this.pads.update(padCooldowns);
 
     // Process simulation VFX events
     for (const ev of events) {
       if (ev.type === 'tackle' && ev.x !== undefined && ev.z !== undefined) {
         this.spawnSparks(ev.x, ev.y ?? 1.0, ev.z, ev.heavy ? 24 : 14, ev.heavy ? 0xff9a2e : 0xffcc55, ev.heavy ? 11 : 8);
-      } else if (ev.type === 'dome' && ev.x !== undefined && ev.z !== undefined) {
-        this.spawnSparks(ev.x, 1.25, ev.z, 18, 0x62d8ff, 9.5);
       } else if (ev.type === 'goal' && ev.x !== undefined && ev.z !== undefined) {
         this.spawnSparks(ev.x, 1.4, ev.z, 40, ev.team === 0 ? 0x52d1ff : 0xff4848, 13);
         const goalIdx = ev.team === 0 ? 0 : 1;

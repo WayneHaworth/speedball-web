@@ -604,7 +604,7 @@ export class RoomClient {
 
   /**
    * Host helper: broadcast 60Hz snapshot over unreliable UDP channel, while delivering
-   * gameplay SimEvents (goals, tackles, banners, domes) over the reliable channel!
+   * gameplay SimEvents (goals, tackles, banners, pads) over the reliable channel!
    */
   broadcastSnapshot(snapshot: SimSnapshot): void {
     if (this.status.role !== 'host' || this.guests.size === 0) return;
