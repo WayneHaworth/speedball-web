@@ -86,6 +86,10 @@ function randRange(lo: number, hi: number): number {
 }
 
 export const QUICK_PASS_CHARGE_THRESHOLD = 0.35;
+/** Upward acceleration from pull-back aftertouch (gravity is 28, so this genuinely lifts the ball). */
+export const AFTERTOUCH_CHIP_LIFT = 46.0;
+/** Chips stop climbing here (crossbar is at 3.2, outfield players can't catch above ~1.9). */
+export const AFTERTOUCH_CHIP_CEILING = 2.9;
 
 /**
  * Shared quick-pass target selector used by both simulation (`releaseThrow`)
@@ -1723,8 +1727,12 @@ export class GameSim {
           this.ball.vx += fwdX * boost;
           this.ball.vz += fwdZ * boost;
         } else if (along < -0.15) {
-          if (this.ball.y < 3.6) {
-            this.ball.vy += -along * 14.5 * this.aftertouchPower * fade * dt;
+          // Sensible Soccer style chip: pulling back just after release lifts the ball decisively
+          // (stronger than gravity, so it really climbs), capped below the crossbar so lobs can still score.
+          if (this.ball.y < AFTERTOUCH_CHIP_CEILING) {
+            this.ball.vy += -along * AFTERTOUCH_CHIP_LIFT * this.aftertouchPower * fade * dt;
+          } else if (this.ball.vy > 0) {
+            this.ball.vy *= 0.6;
           }
           const airBrake = Math.max(0.85, 1 - 0.55 * -along * fade * dt);
           this.ball.vx *= airBrake;

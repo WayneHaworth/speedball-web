@@ -342,7 +342,7 @@ async function bootstrap(): Promise<void> {
 
   // ---- Gamepad (standard mapping: Xbox / PlayStation / most pads in Chrome) ----
   // Left stick: move (analog).  A/Cross or RT: shoot / pass / tackle (hold to charge).
-  // X/Square, LB or RB: switch player.  Right stick while charging: precise aim.
+  // X/Square, LB or RB: switch player.  (Right stick deliberately unused: one-stick play keeps it fast.)
   const PAD_DEADZONE = 0.18;
   const prevPadButtons: boolean[] = [];
   const readStick = (x: number, y: number): [number, number] => {
@@ -356,7 +356,7 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('gamepadconnected', (e) => {
     console.info('[pad] connected:', e.gamepad.index, e.gamepad.id, e.gamepad.mapping || '(non-standard mapping)');
   });
-  function pollGamepad(): { lx: number; ly: number; rx: number; ry: number; primary: boolean } | null {
+  function pollGamepad(): { lx: number; ly: number; primary: boolean } | null {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     // Other HID devices (racing wheels, pedals, flight sticks) also appear as gamepads, often in slot 0,
     // and their resting axes can read as a full stick push. Prefer a pad with the browser's "standard"
@@ -398,8 +398,7 @@ async function bootstrap(): Promise<void> {
       switchPressSeq++;
     }
     const [lx, ly] = readStick(gp.axes[0] ?? 0, gp.axes[1] ?? 0);
-    const [rx, ry] = readStick(gp.axes[2] ?? 0, gp.axes[3] ?? 0);
-    return { lx, ly, rx, ry, primary: pressed(0) || pressed(7) };
+    return { lx, ly, primary: pressed(0) || pressed(7) };
   }
 
   function buildCurrentInput(): HumanInput {
@@ -416,25 +415,12 @@ async function bootstrap(): Promise<void> {
 
     let aimWorldX = 0;
     let aimWorldZ = 0;
-    let aimFromTarget = useMouseAim && !cameraRig.isOrbiting();
+    const aimFromTarget = useMouseAim && !cameraRig.isOrbiting();
     if (aimFromTarget) {
       raycaster.setFromCamera(new THREE.Vector2(mouseNdcX, mouseNdcY), cameraRig.camera);
       if (raycaster.ray.intersectPlane(aimPlane, aimHit)) {
         aimWorldX = aimHit.x;
         aimWorldZ = aimHit.z;
-      }
-    }
-    // Right stick: point the shot directly (camera-relative), overriding mouse aim
-    if (pad && (pad.rx !== 0 || pad.ry !== 0)) {
-      const localId = isGuest() ? roomClient.status.clientId : 'local';
-      const lp = latestSnap.players.find((p) => p.controlledBy === localId);
-      if (lp) {
-        const dx = right.x * pad.rx + fwd.x * -pad.ry;
-        const dz = right.z * pad.rx + fwd.z * -pad.ry;
-        const dl = Math.hypot(dx, dz) || 1;
-        aimWorldX = lp.x + (dx / dl) * 10;
-        aimWorldZ = lp.z + (dz / dl) * 10;
-        aimFromTarget = true;
       }
     }
 
