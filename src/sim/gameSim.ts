@@ -52,12 +52,12 @@ function moveToward(cur: number, target: number, maxDelta: number): number {
  */
 export const TUNING = {
   chargeMoveScale: 0.5,
-  aimTurnRate: 14.0,
-  chipKick: 9.0,
-  chipLift: 60.0,
+  aimTurnRate: 30.0,
+  chipKick: 25.0,
+  chipLift: 0.0,
   chipCeiling: 4.5,
   aftertouchWindow: 1.0,
-  curveStrength: 1.0,
+  curveStrength: 0.7,
 };
 
 /**

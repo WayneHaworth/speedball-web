@@ -132,12 +132,12 @@ export class GameHUD {
 
         <div class="section-title" style="margin-top:4px;">GAMEPLAY DIALS</div>
         <div class="slider-row">
-          <div class="slider-head"><span>Chip Kick (instant)</span><span id="val-chip-kick">9.0</span></div>
-          <input type="range" id="sl-chip-kick" min="0" max="25" step="0.5" value="9" />
+          <div class="slider-head"><span>Chip Kick (instant)</span><span id="val-chip-kick">25.0</span></div>
+          <input type="range" id="sl-chip-kick" min="0" max="40" step="0.5" value="25" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Chip Lift</span><span id="val-chip-lift">60</span></div>
-          <input type="range" id="sl-chip-lift" min="0" max="140" step="2" value="60" />
+          <div class="slider-head"><span>Chip Lift</span><span id="val-chip-lift">0</span></div>
+          <input type="range" id="sl-chip-lift" min="0" max="140" step="2" value="0" />
         </div>
         <div class="slider-row">
           <div class="slider-head"><span>Chip Height Cap</span><span id="val-chip-cap">4.5m</span></div>
@@ -148,16 +148,16 @@ export class GameHUD {
           <input type="range" id="sl-at-window" min="0.3" max="2.5" step="0.05" value="1.00" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Curve Strength</span><span id="val-curve">1.00x</span></div>
-          <input type="range" id="sl-curve" min="0" max="3" step="0.05" value="1.00" />
+          <div class="slider-head"><span>Curve Strength</span><span id="val-curve">0.70x</span></div>
+          <input type="range" id="sl-curve" min="0" max="3" step="0.05" value="0.70" />
         </div>
         <div class="slider-row">
           <div class="slider-head"><span>Charge Move Speed</span><span id="val-charge-move">0.50x</span></div>
           <input type="range" id="sl-charge-move" min="0.1" max="1" step="0.05" value="0.50" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Aim Turn Speed</span><span id="val-aim-turn">14</span></div>
-          <input type="range" id="sl-aim-turn" min="3" max="40" step="1" value="14" />
+          <div class="slider-head"><span>Aim Turn Speed</span><span id="val-aim-turn">30</span></div>
+          <input type="range" id="sl-aim-turn" min="3" max="40" step="1" value="30" />
         </div>
         <div class="slider-row">
           <div class="slider-head"><span>Stick Dead Zone</span><span id="val-deadzone">0.18</span></div>
