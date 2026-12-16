@@ -1554,7 +1554,6 @@ export class GameSim {
           this.ball.pickupLockTimer = 0.35;
         }
 
-        const pts = this.awardPoints(attacker.team, 2);
         this.pendingEvents.push({
           type: 'tackle',
           team: attacker.team,
@@ -1565,8 +1564,7 @@ export class GameSim {
           dirZ: attacker.tackleDirZ,
           heavy: isBrawler,
           dislodged,
-          points: pts,
-          text: dislodged || this.mode === 'free_roam' ? (isBrawler ? `CRUSHING HIT! +${pts}` : `TAKEDOWN! +${pts}`) : undefined,
+          text: dislodged || this.mode === 'free_roam' ? (isBrawler ? 'CRUSHING HIT!' : 'TAKEDOWN!') : undefined,
           color: isBrawler ? '#ff7a24' : '#f2b838',
         });
         return;
