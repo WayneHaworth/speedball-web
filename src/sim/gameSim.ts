@@ -2105,52 +2105,15 @@ export class GameSim {
       }
     }
 
-    // 2. Midfield Plasma Warp Tunnels
-    if (this.ball.warpCooldown <= 0 && Math.abs(this.ball.z) < 1.35 && this.ball.y < 2.2) {
-      if (this.ball.x <= -hw + 0.2 && this.ball.vx < -2.0) {
-        this.clearAftertouch();
-        this.ball.x = hw - 0.65;
-        this.ball.vx = -Math.max(Math.abs(this.ball.vx), 19.0);
-        this.ball.warpCooldown = 0.6;
-        this.pendingEvents.push({
-          type: 'warp',
-          team: this.ball.lastTouchTeam,
-          x: this.ball.x,
-          y: this.ball.y,
-          z: this.ball.z,
-          text: 'WARP TUNNEL!',
-          color: '#52d1ff',
-        });
-        return;
-      } else if (this.ball.x >= hw - 0.2 && this.ball.vx > 2.0) {
-        this.clearAftertouch();
-        this.ball.x = -hw + 0.65;
-        this.ball.vx = Math.max(Math.abs(this.ball.vx), 19.0);
-        this.ball.warpCooldown = 0.6;
-        this.pendingEvents.push({
-          type: 'warp',
-          team: this.ball.lastTouchTeam,
-          x: this.ball.x,
-          y: this.ball.y,
-          z: this.ball.z,
-          text: 'WARP TUNNEL!',
-          color: '#52d1ff',
-        });
-        return;
-      }
-    }
-
-    // 3. Sidewalls + Wall Stars
+    // 2. Sidewalls (clean bank bounces; warp portals & wall stars removed)
     if (this.ball.x < -hw) {
       this.ball.x = -hw;
       this.ball.vx = Math.abs(this.ball.vx) * BALL_WALL_BOUNCE;
       this.clearAftertouch();
-      this.checkWallStars(-1);
     } else if (this.ball.x > hw) {
       this.ball.x = hw;
       this.ball.vx = -Math.abs(this.ball.vx) * BALL_WALL_BOUNCE;
       this.clearAftertouch();
-      this.checkWallStars(1);
     }
 
     // 4. Endwalls outside goal mouth
@@ -2217,46 +2180,6 @@ export class GameSim {
           text: pts > 0 ? `DOME! +${pts}` : undefined,
           color: '#ffc733',
         });
-      }
-    }
-  }
-
-  private checkWallStars(wallSide: -1 | 1): void {
-    const team = this.ball.lastTouchTeam;
-    if (team !== 0 && team !== 1) return;
-    for (let i = 0; i < WALL_STARS.length; i++) {
-      const s = WALL_STARS[i];
-      if (s.wallSide === wallSide && Math.abs(this.ball.z - s.z) < 1.15) {
-        if (this.starOwners[i] === team) return;
-        this.starOwners[i] = team;
-        const pts = this.awardPoints(team, 2);
-        let count = 0;
-        for (let j = 0; j < WALL_STARS.length; j++) {
-          if (WALL_STARS[j].wallSide === wallSide && this.starOwners[j] === team) count++;
-        }
-        if (count >= 3) {
-          this.multiplierTeam = team;
-          this.multiplierTimer = 15.0;
-          for (let j = 0; j < WALL_STARS.length; j++) {
-            if (WALL_STARS[j].wallSide === wallSide) this.starOwners[j] = -1;
-          }
-          this.pendingEvents.push({
-            type: 'multiplier',
-            team,
-            text: 'MULTIPLIER x2!',
-            color: '#ffd11f',
-          });
-        } else {
-          this.pendingEvents.push({
-            type: 'star',
-            index: i,
-            team,
-            points: pts,
-            text: `STAR +${pts} (${count}/3)`,
-            color: '#8ce6ff',
-          });
-        }
-        return;
       }
     }
   }

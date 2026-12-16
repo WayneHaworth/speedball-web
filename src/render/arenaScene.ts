@@ -26,8 +26,6 @@ import {
   PITCH_HALF_L,
   PITCH_HALF_W,
   WALL_HEIGHT,
-  WALL_STARS,
-  WARP_POSITIONS,
 } from '../sim/constants.ts';
 import type { BallState, SimEvent } from '../sim/types.ts';
 import { DeckFloor } from './deckFloor.ts';
@@ -44,7 +42,6 @@ import {
   createLaserCurtainTexture,
   createLedRibbonTexture,
   createSoftSmokeTexture,
-  createWarpPortalTexture,
   getHoloDigitTexture,
 } from './textures.ts';
 
@@ -93,8 +90,6 @@ export class ArenaScene {
   private ballSpotBaseColor = new THREE.Color('#fff1dc');
   private ballSpotTeamAuto = false;
   private domes: DomeVisual[] = [];
-  private starMats: THREE.MeshStandardMaterial[] = [];
-  private warpDiscs: THREE.Mesh[] = [];
   private indoorWallsGroup = new THREE.Group();
   private stadiumBowlGroup = new THREE.Group();
   private openPitchGroup = new THREE.Group();
@@ -224,11 +219,7 @@ export class ArenaScene {
     // 4. 4 Treaded Bounce Domes + Holographic Pixel Score Counters
     this.buildBounceDomes();
 
-    // 5. 6 Sidewall Score Stars
-    this.buildWallStars();
-
-    // 6. 2 Midfield Plasma Warp Portals
-    this.buildWarpPortals();
+    // (Wall Stars & Midfield Warp Portals removed to keep perimeter walls clean and unobstructed!)
 
     // 7. Grounded Low-Lying Drifting Stadium Smog (horizontal ground-hugging layers — never blocks camera!)
     const smokeTex = createSoftSmokeTexture();
@@ -572,55 +563,6 @@ export class ArenaScene {
     }
   }
 
-  private buildWallStars(): void {
-    const geo = new THREE.OctahedronGeometry(0.38, 0);
-    for (const s of WALL_STARS) {
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0x45556e,
-        emissive: new THREE.Color(0x162234),
-        emissiveIntensity: 0.8,
-        metalness: 0.7,
-        roughness: 0.25,
-      });
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(s.x, 1.25, s.z);
-      m.scale.set(0.35, 1.0, 1.0);
-      this.group.add(m);
-      this.starMats.push(mat);
-    }
-  }
-
-  private buildWarpPortals(): void {
-    const tex = createWarpPortalTexture();
-    const ringMat = new THREE.MeshStandardMaterial({ color: 0x20324a, metalness: 0.9, roughness: 0.2 });
-    const discMat = new THREE.MeshBasicMaterial({
-      map: tex,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-
-    for (const wp of WARP_POSITIONS) {
-      const g = new THREE.Group();
-      g.position.set(wp.x, wp.y, wp.z);
-      g.rotation.y = wp.x < 0 ? Math.PI / 2 : -Math.PI / 2;
-
-      const torus = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.12, 12, 28), ringMat);
-      g.add(torus);
-
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(1.02, 24), discMat);
-      g.add(disc);
-      this.warpDiscs.push(disc);
-
-      const light = new THREE.PointLight(0x4cb8ff, 12, 8.5, 1.6);
-      light.position.z = 0.6;
-      g.add(light);
-
-      this.group.add(g);
-    }
-  }
-
   private buildGroundSmog(): void {
     // Low-lying horizontal drifting ground smog sheets (stays around boot/knee level, never blocks camera!)
     const planeGeo = new THREE.PlaneGeometry(1, 1);
@@ -669,16 +611,13 @@ export class ArenaScene {
     dt: number,
     ball: BallState,
     domeHits: number[],
-    starOwners: number[],
+    _starOwners: number[],
     events: SimEvent[],
   ): void {
     this.time += dt;
 
-    // Scroll stadium LED ribbon + rotate plasma warp discs
+    // Scroll stadium LED ribbon
     this.ledTex.offset.x = (this.time * 0.12) % 1;
-    for (const d of this.warpDiscs) {
-      d.rotation.z = this.time * 1.1;
-    }
 
     // Update Ball mesh + fiery comet trail when thrown fast
     this.ballMesh.position.set(ball.x, ball.y, ball.z);
@@ -767,24 +706,6 @@ export class ArenaScene {
         d.eyeMat.emissiveIntensity = 1.8 + d.flash * 5.0;
         const s = 1 + d.flash * 0.08;
         d.group.scale.set(s, 1 + d.flash * 0.04, s);
-      }
-    }
-
-    // Update Wall Star colors
-    for (let i = 0; i < this.starMats.length; i++) {
-      const owner = starOwners[i];
-      if (owner === 0) {
-        this.starMats[i].color.setHex(0x4cb8ff);
-        this.starMats[i].emissive.setHex(0x2890ff);
-        this.starMats[i].emissiveIntensity = 2.6;
-      } else if (owner === 1) {
-        this.starMats[i].color.setHex(0xff5252);
-        this.starMats[i].emissive.setHex(0xff2828);
-        this.starMats[i].emissiveIntensity = 2.6;
-      } else {
-        this.starMats[i].color.setHex(0x45556e);
-        this.starMats[i].emissive.setHex(0x162234);
-        this.starMats[i].emissiveIntensity = 0.8;
       }
     }
 
