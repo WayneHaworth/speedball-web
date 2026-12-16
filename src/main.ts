@@ -429,6 +429,7 @@ async function bootstrap(): Promise<void> {
   // 2P Local + 1 Pad: P1 = WASD+Space, P2 = Pad 1 (or Arrows+Enter).
   // 2P Local + 2 Pads: P1 = Pad 1 (or WASD), P2 = Pad 2 (or Arrows).
   const prevPadButtonsByIdx = new Map<number, boolean[]>();
+  let prevPadR3Pressed = false;
   const activatedNonStandardPads = new Set<number>();
   let lastDetectedPadCount = 0;
   const readStick = (x: number, y: number): [number, number] => {
@@ -757,6 +758,26 @@ async function bootstrap(): Promise<void> {
     // Update Arena, Ball, Lighting, Smog, Sparks & Live Diegetic Goal Scoreboard
     arena.setScoreboard(renderSnap.scoreBlue, renderSnap.scoreRed);
     arena.update(dt, renderSnap.ball, renderSnap.domeHits, renderSnap.starOwners, frameEvents, renderSnap.players);
+
+    // Gamepad Right Stick camera orbit/pitch + D-Pad Up/Down zoom + R3 click reset (silky per-frame!)
+    const activePads = getActiveGamepads();
+    const camPad = activePads[0];
+    if (camPad) {
+      const [rx, ry] = readStick(camPad.axes[2] ?? 0, camPad.axes[3] ?? 0);
+      const dUp = !!camPad.buttons[12]?.pressed;
+      const dDown = !!camPad.buttons[13]?.pressed;
+      const zoomDir = (dDown ? 1 : 0) - (dUp ? 1 : 0);
+      if (rx !== 0 || ry !== 0 || zoomDir !== 0) {
+        cameraRig.applyStickInput(rx, ry, zoomDir, rawDt);
+      }
+      const r3Now = !!camPad.buttons[11]?.pressed;
+      if (r3Now && !prevPadR3Pressed) {
+        cameraRig.resetView();
+      }
+      prevPadR3Pressed = r3Now;
+    } else {
+      prevPadR3Pressed = false;
+    }
 
     // Update Broadcast Camera (ball-primary with directional look-ahead + subtle 1P/2P auto-zoom)
     cameraRig.matchMode = renderSnap.mode === 'match';

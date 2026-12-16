@@ -74,6 +74,19 @@ export class CameraRig {
     this.autoZoomOffset = 0;
   }
 
+  /** Smooth gamepad right-stick orbit/pitch + optional D-pad zoom (dt-scaled for silky 120fps+). */
+  applyStickInput(rx: number, ry: number, zoomDir: number, dt: number): void {
+    if (rx !== 0) {
+      this.orbitYaw -= rx * 1.95 * dt;
+    }
+    if (ry !== 0) {
+      this.orbitPitch = Math.max(0.16, Math.min(1.32, this.orbitPitch + ry * 1.35 * dt));
+    }
+    if (zoomDir !== 0) {
+      this.distance = Math.max(4.2, Math.min(34.0, this.distance + zoomDir * 14.0 * dt));
+    }
+  }
+
   addShake(amount: number): void {
     this.shake = Math.min(1.2, this.shake + amount);
   }
