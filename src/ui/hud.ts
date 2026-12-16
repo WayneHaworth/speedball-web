@@ -1,10 +1,13 @@
 import type { RoomStatus } from '../net/roomClient.ts';
+import type { GoalStyle } from '../render/arenaScene.ts';
 import type { AnimKey } from '../render/characterRig.ts';
 import type { PlayerArchetype, PlayerRole } from '../sim/constants.ts';
 import type { SimSnapshot } from '../sim/types.ts';
 
 export interface HudCallbacks {
   onModeSelected: (isMatch: boolean) => void;
+  onArenaStyleSelected: (openPitch: boolean) => void;
+  onGoalStyleSelected: (style: GoalStyle) => void;
   onDropBall: () => void;
   onPreviewAnim: (anim: AnimKey) => void;
   onLightingChange: (
@@ -86,6 +89,15 @@ export class GameHUD {
           <button class="hud-btn active" id="btn-free-roam">Free Roam</button>
           <button class="hud-btn" id="btn-start-match">Start Match</button>
         </div>
+        <div class="btn-row">
+          <button class="hud-btn active" id="btn-open-pitch">Open Pitch</button>
+          <button class="hud-btn" id="btn-indoor-arena">Indoor Walls</button>
+        </div>
+        <div class="btn-grid" id="goal-style-row">
+          <button class="hud-btn" data-goal="hex">Hex Gate</button>
+          <button class="hud-btn" data-goal="cage">Steel Cage</button>
+          <button class="hud-btn active" data-goal="gate">Blast Gate</button>
+        </div>
 
         <div id="free-roam-tools" style="display:flex;flex-direction:column;gap:8px;">
           <div class="section-title">PREVIEW ANIMATION</div>
@@ -101,16 +113,16 @@ export class GameHUD {
 
           <div class="section-title">GROUND SMOG</div>
           <div class="slider-row">
-            <div class="slider-head"><span>Density</span><span id="val-smoke-density">0.55</span></div>
-            <input type="range" id="sl-smoke-density" min="0" max="1.4" step="0.05" value="0.55" />
+            <div class="slider-head"><span>Density</span><span id="val-smoke-density">0.05</span></div>
+            <input type="range" id="sl-smoke-density" min="0" max="1.4" step="0.05" value="0.05" />
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span>Drift Speed</span><span id="val-smoke-speed">1.00x</span></div>
-            <input type="range" id="sl-smoke-speed" min="0" max="3" step="0.1" value="1.0" />
+            <div class="slider-head"><span>Drift Speed</span><span id="val-smoke-speed">0.00x</span></div>
+            <input type="range" id="sl-smoke-speed" min="0" max="3" step="0.1" value="0.0" />
           </div>
           <div class="slider-row">
-            <div class="slider-head"><span>Smog Height</span><span id="val-smoke-height">0.72m</span></div>
-            <input type="range" id="sl-smoke-height" min="0.2" max="1.6" step="0.04" value="0.72" />
+            <div class="slider-head"><span>Smog Height</span><span id="val-smoke-height">0.20m</span></div>
+            <input type="range" id="sl-smoke-height" min="0.2" max="1.6" step="0.04" value="0.20" />
           </div>
         </div>
 
@@ -130,16 +142,16 @@ export class GameHUD {
       <div class="hud-panel right-panel hud-hideable" id="right-panel">
         <div class="section-title">LIGHTING STUDIO</div>
         <div class="slider-row">
-          <div class="slider-head"><span>Ambient Fill</span><span id="val-ambient">0.75</span></div>
-          <input type="range" id="sl-ambient" min="0" max="2" step="0.05" value="0.75" />
+          <div class="slider-head"><span>Ambient Fill</span><span id="val-ambient">1.10</span></div>
+          <input type="range" id="sl-ambient" min="0" max="2" step="0.05" value="1.10" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Key Light</span><span id="val-key">0.70</span></div>
-          <input type="range" id="sl-key" min="0" max="2" step="0.05" value="0.70" />
+          <div class="slider-head"><span>Key Light</span><span id="val-key">1.40</span></div>
+          <input type="range" id="sl-key" min="0" max="2" step="0.05" value="1.40" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Pitch Floods</span><span id="val-flood">420</span></div>
-          <input type="range" id="sl-flood" min="0" max="1000" step="10" value="420" />
+          <div class="slider-head"><span>Pitch Floods</span><span id="val-flood">990</span></div>
+          <input type="range" id="sl-flood" min="0" max="1200" step="10" value="990" />
         </div>
 
         <div class="section-title" style="margin-top:4px;">BALL SPOTLIGHT</div>
@@ -168,8 +180,8 @@ export class GameHUD {
           <input type="range" id="sl-tile-gap" min="0.8" max="12.0" step="0.2" value="1.4" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Floor Depth (POM)</span><span id="val-pom">0.04m</span></div>
-          <input type="range" id="sl-pom" min="0" max="0.16" step="0.005" value="0.04" />
+          <div class="slider-head"><span>Floor Depth (POM)</span><span id="val-pom">0.06m</span></div>
+          <input type="range" id="sl-pom" min="0" max="0.16" step="0.005" value="0.06" />
         </div>
         <div class="slider-row">
           <div class="slider-head"><span>Bevel Sharpness</span><span id="val-bevel">0.10x</span></div>
@@ -180,8 +192,8 @@ export class GameHUD {
           <input type="range" id="sl-ao" min="0" max="1.0" step="0.05" value="0.00" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Steel Roughness</span><span id="val-rough">1.65x</span></div>
-          <input type="range" id="sl-rough" min="0.45" max="2.20" step="0.05" value="1.65" />
+          <div class="slider-head"><span>Steel Roughness</span><span id="val-rough">1.85x</span></div>
+          <input type="range" id="sl-rough" min="0.45" max="2.20" step="0.05" value="1.85" />
         </div>
       </div>
 
@@ -192,7 +204,7 @@ export class GameHUD {
       </div>
 
       <div class="hud-panel controls-bar hud-hideable">
-        WASD: Move &nbsp;|&nbsp; SPACE: Shoot / Dive Tackle &nbsp;|&nbsp; E / Shift: Switch &nbsp;|&nbsp; LMB Drag + Wheel: Orbit / Zoom (C Reset) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset
+        WASD: Move / Aftertouch Curve &nbsp;|&nbsp; SPACE: Shoot / Pass / Dive &nbsp;|&nbsp; E / Shift: Switch &nbsp;|&nbsp; LMB Drag + Wheel: Orbit / Zoom (C Reset) &nbsp;|&nbsp; H: Hide UI &nbsp;|&nbsp; R: Reset
       </div>
 
       <button class="hud-btn toggle-ui-btn" id="btn-toggle-ui">Hide UI [H]</button>
@@ -226,6 +238,31 @@ export class GameHUD {
 
     this.btnFreeRoam.addEventListener('click', () => cb.onModeSelected(false));
     this.btnStartMatch.addEventListener('click', () => cb.onModeSelected(true));
+
+    const btnOpen = this.root.querySelector<HTMLButtonElement>('#btn-open-pitch')!;
+    const btnIndoor = this.root.querySelector<HTMLButtonElement>('#btn-indoor-arena')!;
+    const goalStyleRow = this.root.querySelector<HTMLElement>('#goal-style-row')!;
+    btnOpen.addEventListener('click', () => {
+      btnOpen.classList.add('active');
+      btnIndoor.classList.remove('active');
+      goalStyleRow.style.display = 'grid';
+      cb.onArenaStyleSelected(true);
+    });
+    btnIndoor.addEventListener('click', () => {
+      btnIndoor.classList.add('active');
+      btnOpen.classList.remove('active');
+      goalStyleRow.style.display = 'none';
+      cb.onArenaStyleSelected(false);
+    });
+
+    const goalBtns = this.root.querySelectorAll<HTMLButtonElement>('[data-goal]');
+    goalBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        goalBtns.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        cb.onGoalStyleSelected(btn.dataset.goal as GoalStyle);
+      });
+    });
     this.root.querySelector('#btn-drop-ball')!.addEventListener('click', () => cb.onDropBall());
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-anim]').forEach((btn) => {
@@ -385,7 +422,7 @@ export class GameHUD {
       this.activeBadgeEl.style.color = '#ffd15c';
       this.activeBadgeEl.style.borderColor = 'rgba(242, 184, 66, 0.85)';
     } else {
-      this.activeBadgeEl.textContent = `${prettyRole}  •  AGILE STRIKER   |   Fast Sprint  •  Sniper Bank-Shot`;
+      this.activeBadgeEl.textContent = `${prettyRole}  •  AGILE STRIKER   |   Fast Sprint  •  Sniper Curve & Bank-Shot`;
       this.activeBadgeEl.style.color = '#5ceaff';
       this.activeBadgeEl.style.borderColor = 'rgba(66, 219, 255, 0.85)';
     }

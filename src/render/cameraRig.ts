@@ -2,12 +2,13 @@ import * as THREE from 'three';
 
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
-  orbitYaw = 0; // radians around Y
-  orbitPitch = 0.56; // ~32 deg downward broadcast angle
-  distance = 11.5;
+  // Classic steep vertical Speedball 2 overhead view (dead-straight centered, full pitch width & all 4 domes framed!)
+  orbitYaw = 0.0;
+  orbitPitch = 0.86; // ~49 deg steep broadcast angle
+  distance = 22.5;
   matchMode = false;
 
-  private focus = new THREE.Vector3(0, 0.9, 2.5);
+  private focus = new THREE.Vector3(0, 0.6, 0.0);
   private shake = 0;
   private isDragging = false;
   private lastX = 0;
@@ -62,9 +63,9 @@ export class CameraRig {
   }
 
   resetView(): void {
-    this.orbitYaw = 0;
-    this.orbitPitch = this.matchMode ? 0.66 : 0.50;
-    this.distance = this.matchMode ? 15.2 : 10.5;
+    this.orbitYaw = 0.0;
+    this.orbitPitch = 0.86;
+    this.distance = this.matchMode ? 23.5 : 22.5;
   }
 
   addShake(amount: number): void {
@@ -84,15 +85,14 @@ export class CameraRig {
   ): void {
     const target = new THREE.Vector3();
     if (this.matchMode) {
-      // Classic broadcast tracking: 88% Ball with velocity look-ahead!
+      // Classic vertical Speedball 2 tracking: keeps pitch centered horizontally while tracking ball up/down!
       target.copy(ballPos).multiplyScalar(0.88).addScaledVector(humanPos, 0.12);
-      target.x += Math.max(-3.5, Math.min(3.5, ballVel.x * 0.14));
-      target.z += Math.max(-4.0, Math.min(4.0, ballVel.z * 0.14));
-      target.y = 0.85;
-      target.x = Math.max(-10.5, Math.min(10.5, target.x));
-      target.z = Math.max(-17.5, Math.min(17.5, target.z));
+      target.x = Math.max(-4.5, Math.min(4.5, target.x * 0.45));
+      target.z += Math.max(-3.5, Math.min(3.5, ballVel.z * 0.14));
+      target.z = Math.max(-13.5, Math.min(13.5, target.z));
+      target.y = 0.6;
     } else {
-      target.set(humanPos.x, 0.95, humanPos.z);
+      target.set(humanPos.x * 0.35, 0.6, humanPos.z * 0.6);
     }
 
     this.focus.lerp(target, Math.min(1, dt * (this.matchMode ? 6.5 : 9.0)));

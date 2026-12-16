@@ -50,6 +50,40 @@ function randRange(lo: number, hi: number): number {
   return lo + Math.random() * (hi - lo);
 }
 
+export const QUICK_PASS_CHARGE_THRESHOLD = 0.35;
+
+/**
+ * Shared quick-pass target selector used by both simulation (`releaseThrow`)
+ * and the floor aim preview so the visual arrow always matches the actual pass!
+ */
+export function findQuickPassTarget(
+  players: PlayerState[],
+  shooter: PlayerState,
+  dirX: number,
+  dirZ: number,
+): PlayerState | null {
+  const len = Math.hypot(dirX, dirZ);
+  const tx = len > 0.01 ? dirX / len : shooter.facingX;
+  const tz = len > 0.01 ? dirZ / len : shooter.facingZ;
+  let bestMate: PlayerState | null = null;
+  let bestDot = 0.78; // ~38.7 deg half-cone
+  for (const mate of players) {
+    if (mate.id !== shooter.id && mate.team === shooter.team && mate.stunTimer <= 0) {
+      const dx = mate.x - shooter.x;
+      const dz = mate.z - shooter.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 1.8 && d < 26.0) {
+        const dot = (dx / d) * tx + (dz / d) * tz;
+        if (dot > bestDot) {
+          bestDot = dot;
+          bestMate = mate;
+        }
+      }
+    }
+  }
+  return bestMate;
+}
+
 export interface Raycast2DHit {
   didHit: boolean;
   t: number;
@@ -138,11 +172,18 @@ export class GameSim {
   multiplierTeam: -1 | 0 | 1 = -1;
   multiplierTimer = 0;
   kickoffPause = 0;
+  nextKickoffTeam: -1 | 0 | 1 = -1;
   matchOver = false;
 
   domeHits: number[] = BOUNCE_DOMES.map(() => 0);
   starOwners: number[] = WALL_STARS.map(() => -1);
   teamPassCooldown: [number, number] = [0, 0];
+  private lastThrowerId = -1;
+  private throwerLockTimer = 0;
+  private aftertouchClientId: string | null = null;
+  private aftertouchMaxTime = 0;
+  private aftertouchCurveRate = 0;
+  private aftertouchPower = 0;
 
   ball: BallState = {
     x: 0,
@@ -155,6 +196,9 @@ export class GameSim {
     lastTouchTeam: -1,
     pickupLockTimer: 0.2,
     warpCooldown: 0,
+    aftertouchTimer: 0,
+    aftertouchSpin: 0,
+    aftertouchLoft: 0,
   };
 
   players: PlayerState[] = [];
@@ -260,6 +304,21 @@ export class GameSim {
     return freeAny ? freeAny.id : teamPlayers[0].id;
   }
 
+  private clearAftertouch(): void {
+    this.aftertouchClientId = null;
+    this.aftertouchMaxTime = 0;
+    this.aftertouchCurveRate = 0;
+    this.aftertouchPower = 0;
+    this.ball.aftertouchTimer = 0;
+  }
+
+  private hasHumanOnTeam(team: 0 | 1): boolean {
+    for (const h of this.humans.values()) {
+      if (h.team === team) return true;
+    }
+    return false;
+  }
+
   private syncHumanAssignments(): void {
     for (const p of this.players) {
       p.controlledBy = null;
@@ -283,6 +342,8 @@ export class GameSim {
     this.domeHits.fill(0);
     this.starOwners.fill(-1);
     this.teamPassCooldown = [0, 0];
+    this.lastThrowerId = -1;
+    this.throwerLockTimer = 0;
 
     for (const p of this.players) {
       this.resetPlayerToHome(p);
@@ -323,7 +384,11 @@ export class GameSim {
       lastTouchTeam: -1,
       pickupLockTimer: 0.2,
       warpCooldown: 0,
+      aftertouchTimer: 0,
+      aftertouchSpin: 0,
+      aftertouchLoft: 0,
     };
+    this.clearAftertouch();
 
     this.pendingEvents.push({ type: 'banner', text: 'FREE ROAM', color: '#59e0ff' });
   }
@@ -336,11 +401,14 @@ export class GameSim {
     this.multiplierTeam = -1;
     this.multiplierTimer = 0;
     this.kickoffPause = 0;
+    this.nextKickoffTeam = -1;
     this.matchOver = false;
     this.domeHits.fill(0);
     this.starOwners.fill(-1);
     this.teamPassCooldown = [0, 0];
-    this.resetForKickoff();
+    this.lastThrowerId = -1;
+    this.throwerLockTimer = 0;
+    this.resetForKickoff(-1);
     this.pendingEvents.push({ type: 'banner', text: 'KICKOFF!', color: '#59d9ff' });
   }
 
@@ -355,28 +423,82 @@ export class GameSim {
     this.ball.vx = 0;
     this.ball.vy = 2.0;
     this.ball.vz = 0;
+    this.ball.lastTouchTeam = -1;
     this.ball.pickupLockTimer = 0.15;
+    this.lastThrowerId = -1;
+    this.throwerLockTimer = 0;
+    this.clearAftertouch();
+    this.ball.aftertouchSpin = 0;
+    this.ball.aftertouchLoft = 0;
   }
 
-  private resetForKickoff(): void {
+  private resetForKickoff(kickoffTeam: -1 | 0 | 1 = -1): void {
+    this.lastThrowerId = -1;
+    this.throwerLockTimer = 0;
+    this.clearAftertouch();
     for (const p of this.players) {
       this.resetPlayerToHome(p);
     }
-    this.ball = {
-      x: 0,
-      y: 3.5,
-      z: 0,
-      vx: randRange(-1.5, 1.5),
-      vy: 7.5,
-      vz: randRange(-1.5, 1.5),
-      carrierId: -1,
-      lastTouchTeam: -1,
-      pickupLockTimer: 0.45,
-      warpCooldown: 0,
-    };
+
+    const kickoffCarrier =
+      kickoffTeam === 0 || kickoffTeam === 1
+        ? this.players.find((p) => p.team === kickoffTeam && p.role === 'forward') ?? null
+        : null;
+
+    if (kickoffCarrier && (kickoffTeam === 0 || kickoffTeam === 1)) {
+      // Conceding team restarts with the ball right at center spot; scoring team gives kickoff space!
+      kickoffCarrier.x = 0;
+      kickoffCarrier.z = kickoffTeam === 0 ? 0.9 : -0.9;
+      kickoffCarrier.pickupGraceTimer = 0.65;
+      kickoffCarrier.aiHoldTimer = 0.95;
+
+      const oppTeam: 0 | 1 = kickoffTeam === 0 ? 1 : 0;
+      const oppForward = this.players.find((p) => p.team === oppTeam && p.role === 'forward');
+      if (oppForward) {
+        oppForward.z = oppTeam === 0 ? 5.8 : -5.8;
+      }
+
+      this.ball = {
+        x: kickoffCarrier.x,
+        y: 1.12,
+        z: kickoffCarrier.z,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        carrierId: kickoffCarrier.id,
+        lastTouchTeam: kickoffTeam,
+        pickupLockTimer: 0,
+        warpCooldown: 0,
+        aftertouchTimer: 0,
+        aftertouchSpin: 0,
+        aftertouchLoft: 0,
+      };
+    } else {
+      // Opening tip-off: neutral contested center drop!
+      this.ball = {
+        x: 0,
+        y: 3.5,
+        z: 0,
+        vx: randRange(-1.5, 1.5),
+        vy: 7.5,
+        vz: randRange(-1.5, 1.5),
+        carrierId: -1,
+        lastTouchTeam: -1,
+        pickupLockTimer: 0.45,
+        warpCooldown: 0,
+        aftertouchTimer: 0,
+        aftertouchSpin: 0,
+        aftertouchLoft: 0,
+      };
+    }
+
     for (const h of this.humans.values()) {
-      h.activePlayerId = this.findAvailablePlayerOnTeam(h.team, h.clientId);
-      h.autoSwitchCooldown = 0.25;
+      if (kickoffCarrier && h.team === kickoffCarrier.team) {
+        h.activePlayerId = kickoffCarrier.id;
+      } else {
+        h.activePlayerId = this.findAvailablePlayerOnTeam(h.team, h.clientId);
+      }
+      h.autoSwitchCooldown = 0.35;
     }
     this.syncHumanAssignments();
   }
@@ -413,6 +535,10 @@ export class GameSim {
 
     this.teamPassCooldown[0] = Math.max(0, this.teamPassCooldown[0] - dt);
     this.teamPassCooldown[1] = Math.max(0, this.teamPassCooldown[1] - dt);
+    if (this.throwerLockTimer > 0) {
+      this.throwerLockTimer = Math.max(0, this.throwerLockTimer - dt);
+      if (this.throwerLockTimer <= 0) this.lastThrowerId = -1;
+    }
 
     if (this.mode === 'match') {
       if (this.multiplierTimer > 0) {
@@ -423,7 +549,8 @@ export class GameSim {
       if (this.kickoffPause > 0) {
         this.kickoffPause -= dt;
         if (this.kickoffPause <= 0 && !this.matchOver) {
-          this.resetForKickoff();
+          this.resetForKickoff(this.nextKickoffTeam);
+          this.nextKickoffTeam = -1;
         }
       } else if (!this.matchOver) {
         this.timeLeft = Math.max(0, this.timeLeft - dt);
@@ -459,8 +586,8 @@ export class GameSim {
     // Soft player-to-player body separation so players don't stack inside each other
     this.resolvePlayerSeparations();
 
-    // Update steel ball physics + arena collisions
-    this.stepBall(dt);
+    // Update steel ball physics + arena collisions + post-throw aftertouch curve
+    this.stepBall(dt, inputs);
 
     return this.getSnapshot();
   }
@@ -543,7 +670,13 @@ export class GameSim {
       }
     }
 
-    if (this.ball.carrierId === cur.id || cur.tackleTimer > 0 || cur.isCharging || h.autoSwitchCooldown > 0) {
+    if (
+      this.ball.carrierId === cur.id ||
+      cur.tackleTimer > 0 ||
+      cur.isCharging ||
+      h.autoSwitchCooldown > 0 ||
+      (this.ball.aftertouchTimer > 0 && this.aftertouchClientId === h.clientId)
+    ) {
       return;
     }
 
@@ -646,13 +779,36 @@ export class GameSim {
     } else if (hspeed > 0.6 && p.stunTimer <= 0) {
       p.facingX = p.vx / hspeed;
       p.facingZ = p.vz / hspeed;
+    } else if (
+      this.mode === 'free_roam' &&
+      p.controlledBy === null &&
+      p.stunTimer <= 0 &&
+      this.hasHumanOnTeam(p.team)
+    ) {
+      // Uncontrolled teammates track the ball in Free Roam so they look ready to catch passes
+      const bx = this.ball.x - p.x;
+      const bz = this.ball.z - p.z;
+      const bd = Math.hypot(bx, bz);
+      if (bd > 0.5) {
+        p.facingX = bx / bd;
+        p.facingZ = bz / bd;
+      }
     }
     const targetYaw = Math.atan2(-p.facingX, -p.facingZ);
     p.yaw = lerpAngle(p.yaw, targetYaw, Math.min(1, (p.isCharging ? 22.0 : stats.turnSpeed) * dt));
 
-    // Attempt loose-ball pickup
+    // Attempt loose-ball pickup (including catching passes by teammates in Free Roam!)
+    const freeRoamTeammateCatch =
+      this.mode === 'free_roam' &&
+      p.controlledBy === null &&
+      this.ball.lastTouchTeam === p.team &&
+      this.hasHumanOnTeam(p.team);
+    const throwerLocked = this.throwerLockTimer > 0 && p.id === this.lastThrowerId;
     const canPick =
-      (p.controlledBy !== null || (this.mode === 'match' && this.kickoffPause <= 0 && !this.matchOver)) &&
+      (p.controlledBy !== null ||
+        freeRoamTeammateCatch ||
+        (this.mode === 'match' && this.kickoffPause <= 0 && !this.matchOver)) &&
+      !throwerLocked &&
       p.stunTimer <= 0 &&
       p.tackleTimer <= 0 &&
       p.tackleRecoverTimer <= 0 &&
@@ -661,17 +817,45 @@ export class GameSim {
 
     if (canPick) {
       const flatDist = Math.hypot(p.x - this.ball.x, p.z - this.ball.z);
-      const catchR = p.role === 'keeper' ? 1.48 : PICKUP_RADIUS;
-      const maxH = p.role === 'keeper' ? 2.3 : 1.9;
+      const catchR = freeRoamTeammateCatch
+        ? 1.55
+        : p.role === 'keeper'
+          ? 1.48
+          : PICKUP_RADIUS;
+      const maxH = freeRoamTeammateCatch || p.role === 'keeper' ? 2.4 : 1.9;
       if (flatDist < catchR && this.ball.y < maxH) {
+        const prevThrowerId = this.lastThrowerId;
         this.ball.carrierId = p.id;
         this.ball.vx = 0;
         this.ball.vy = 0;
         this.ball.vz = 0;
         this.ball.lastTouchTeam = p.team;
+        this.lastThrowerId = -1;
+        this.throwerLockTimer = 0;
+        this.clearAftertouch();
+        this.ball.aftertouchSpin = 0;
+        this.ball.aftertouchLoft = 0;
         p.pickupGraceTimer = 0.28;
         p.aiHoldTimer = p.role === 'keeper' ? 0.45 : randRange(0.95, 1.65);
         p.aiShotChargeTimer = 0;
+
+        // In Free Roam, immediately switch control to the teammate who caught your pass!
+        if (freeRoamTeammateCatch) {
+          let targetHuman: HumanSession | null = null;
+          for (const h of this.humans.values()) {
+            if (h.team !== p.team) continue;
+            if (h.activePlayerId === prevThrowerId) {
+              targetHuman = h;
+              break;
+            }
+            if (!targetHuman) targetHuman = h;
+          }
+          if (targetHuman) {
+            targetHuman.activePlayerId = p.id;
+            targetHuman.autoSwitchCooldown = 0.25;
+            this.syncHumanAssignments();
+          }
+        }
       }
     }
   }
@@ -776,35 +960,23 @@ export class GameSim {
     let tz = len > 0.1 ? dirZ / len : p.facingZ;
 
     // Quick tap pass assist (<35% charge snaps toward open teammate in cone!)
-    if (p.chargeRatio < 0.35) {
-      let bestMate: PlayerState | null = null;
-      let bestDot = 0.78;
-      for (const mate of this.players) {
-        if (mate.id !== p.id && mate.team === p.team && mate.stunTimer <= 0) {
-          const dx = mate.x - p.x;
-          const dz = mate.z - p.z;
-          const d = Math.hypot(dx, dz);
-          if (d > 2.5 && d < 20.0) {
-            const dot = (dx / d) * tx + (dz / d) * tz;
-            if (dot > bestDot) {
-              bestDot = dot;
-              bestMate = mate;
-            }
-          }
-        }
-      }
+    const charge = p.chargeRatio;
+    let usedAutoPass = false;
+    if (charge < QUICK_PASS_CHARGE_THRESHOLD) {
+      const bestMate = findQuickPassTarget(this.players, p, tx, tz);
       if (bestMate) {
         const dx = bestMate.x - p.x;
         const dz = bestMate.z - p.z;
         const d = Math.hypot(dx, dz) || 1;
         tx = dx / d;
         tz = dz / d;
+        usedAutoPass = true;
       }
     }
 
     // Apply archetype accuracy spread on charged shots (quick tap passes stay crisp!)
-    if (p.chargeRatio >= 0.35 && stats.shotSpreadDeg > 0.1) {
-      const effDeg = lerp(stats.shotSpreadDeg, stats.shotSpreadDeg * 0.72, p.chargeRatio);
+    if (charge >= QUICK_PASS_CHARGE_THRESHOLD && stats.shotSpreadDeg > 0.1) {
+      const effDeg = lerp(stats.shotSpreadDeg, stats.shotSpreadDeg * 0.72, charge);
       const jitter = (randRange(-effDeg, effDeg) * Math.PI) / 180;
       const c = Math.cos(jitter);
       const s = Math.sin(jitter);
@@ -814,8 +986,8 @@ export class GameSim {
       tz = rz;
     }
 
-    const spd = lerp(stats.throwMinSpeed, stats.throwMaxSpeed, p.chargeRatio);
-    const loft = lerp(2.2, 3.6, p.chargeRatio);
+    const spd = lerp(stats.throwMinSpeed, stats.throwMaxSpeed, charge);
+    const loft = lerp(2.2, 3.6, charge);
 
     this.ball.carrierId = -1;
     this.ball.x = p.x + tx * 0.75;
@@ -825,7 +997,26 @@ export class GameSim {
     this.ball.vy = loft;
     this.ball.vz = tz * spd;
     this.ball.lastTouchTeam = p.team;
-    this.ball.pickupLockTimer = 0.22;
+    this.ball.pickupLockTimer = 0.04;
+    this.lastThrowerId = p.id;
+    this.throwerLockTimer = 0.28;
+
+    // Enable post-throw Aftertouch on human shots & long/manual passes!
+    // Quick auto-locked short passes stay crisp; charged shots & long passes can bend, dip, or loft in flight.
+    if (p.controlledBy !== null && (charge >= QUICK_PASS_CHARGE_THRESHOLD || !usedAutoPass)) {
+      const power = lerp(0.55, 1.0, clamp((charge - 0.15) / 0.85, 0, 1));
+      this.aftertouchClientId = p.controlledBy;
+      this.aftertouchMaxTime = lerp(0.55, 0.98, charge);
+      this.ball.aftertouchTimer = this.aftertouchMaxTime;
+      this.aftertouchCurveRate = stats.aftertouchCurve * power;
+      this.aftertouchPower = power;
+      this.ball.aftertouchSpin = 0;
+      this.ball.aftertouchLoft = 0;
+    } else {
+      this.clearAftertouch();
+      this.ball.aftertouchSpin = 0;
+      this.ball.aftertouchLoft = 0;
+    }
 
     p.chargeRatio = 0;
     p.throwAnimTimer = 0.32;
@@ -1296,7 +1487,7 @@ export class GameSim {
     return true;
   }
 
-  private stepBall(dt: number): void {
+  private stepBall(dt: number, inputs: Map<string, HumanInput>): void {
     if (this.ball.pickupLockTimer > 0) {
       this.ball.pickupLockTimer = Math.max(0, this.ball.pickupLockTimer - dt);
     }
@@ -1316,9 +1507,70 @@ export class GameSim {
         this.ball.vx = c.vx;
         this.ball.vy = 0;
         this.ball.vz = c.vz;
+        this.clearAftertouch();
+        this.ball.aftertouchSpin = 0;
+        this.ball.aftertouchLoft = 0;
         return;
       }
       this.ball.carrierId = -1;
+    }
+
+    // Post-throw Aftertouch: lateral Magnus banana curve + topspin dip / backspin loft!
+    if (this.ball.aftertouchTimer > 0 && this.aftertouchClientId) {
+      this.ball.aftertouchTimer = Math.max(0, this.ball.aftertouchTimer - dt);
+      const inp = inputs.get(this.aftertouchClientId);
+      const hSpd = Math.hypot(this.ball.vx, this.ball.vz);
+      if (!inp || hSpd < 4.5 || this.ball.aftertouchTimer <= 0) {
+        this.clearAftertouch();
+      } else {
+        const fwdX = this.ball.vx / hSpd;
+        const fwdZ = this.ball.vz / hSpd;
+        const rightX = -fwdZ;
+        const rightZ = fwdX;
+        let ix = inp.moveX;
+        let iz = inp.moveZ;
+        const ilen = Math.hypot(ix, iz);
+        if (ilen > 1) {
+          ix /= ilen;
+          iz /= ilen;
+        }
+        const side = clamp(ix * rightX + iz * rightZ, -1, 1);
+        const along = clamp(ix * fwdX + iz * fwdZ, -1, 1);
+        const timeNorm = this.aftertouchMaxTime > 0 ? this.ball.aftertouchTimer / this.aftertouchMaxTime : 0;
+        const fade = 0.35 + 0.65 * timeNorm;
+
+        // Lateral curve rotates horizontal velocity cleanly without robbing shot speed
+        if (Math.abs(side) > 0.05) {
+          const ang = side * this.aftertouchCurveRate * fade * dt;
+          const c = Math.cos(ang);
+          const s = Math.sin(ang);
+          const nvx = this.ball.vx * c - this.ball.vz * s;
+          const nvz = this.ball.vx * s + this.ball.vz * c;
+          this.ball.vx = nvx;
+          this.ball.vz = nvz;
+        }
+
+        // Forward = topspin driven dip; Pull-back = backspin float/chip loft
+        if (along > 0.15) {
+          this.ball.vy -= along * 11.5 * this.aftertouchPower * fade * dt;
+          const boost = 2.2 * along * this.aftertouchPower * fade * dt;
+          this.ball.vx += fwdX * boost;
+          this.ball.vz += fwdZ * boost;
+        } else if (along < -0.15) {
+          if (this.ball.y < 3.6) {
+            this.ball.vy += -along * 14.5 * this.aftertouchPower * fade * dt;
+          }
+          const airBrake = Math.max(0.85, 1 - 0.55 * -along * fade * dt);
+          this.ball.vx *= airBrake;
+          this.ball.vz *= airBrake;
+        }
+
+        this.ball.aftertouchSpin = lerp(this.ball.aftertouchSpin, side * this.aftertouchPower, Math.min(1, dt * 16));
+        this.ball.aftertouchLoft = lerp(this.ball.aftertouchLoft, along * this.aftertouchPower, Math.min(1, dt * 14));
+      }
+    } else {
+      this.ball.aftertouchSpin = moveToward(this.ball.aftertouchSpin, 0, dt * 3.8);
+      this.ball.aftertouchLoft = moveToward(this.ball.aftertouchLoft, 0, dt * 3.8);
     }
 
     this.ball.vy -= BALL_GRAVITY * dt;
@@ -1356,6 +1608,7 @@ export class GameSim {
     // 2. Midfield Plasma Warp Tunnels
     if (this.ball.warpCooldown <= 0 && Math.abs(this.ball.z) < 1.35 && this.ball.y < 2.2) {
       if (this.ball.x <= -hw + 0.2 && this.ball.vx < -2.0) {
+        this.clearAftertouch();
         this.ball.x = hw - 0.65;
         this.ball.vx = -Math.max(Math.abs(this.ball.vx), 19.0);
         this.ball.warpCooldown = 0.6;
@@ -1370,6 +1623,7 @@ export class GameSim {
         });
         return;
       } else if (this.ball.x >= hw - 0.2 && this.ball.vx > 2.0) {
+        this.clearAftertouch();
         this.ball.x = -hw + 0.65;
         this.ball.vx = Math.max(Math.abs(this.ball.vx), 19.0);
         this.ball.warpCooldown = 0.6;
@@ -1390,10 +1644,12 @@ export class GameSim {
     if (this.ball.x < -hw) {
       this.ball.x = -hw;
       this.ball.vx = Math.abs(this.ball.vx) * BALL_WALL_BOUNCE;
+      this.clearAftertouch();
       this.checkWallStars(-1);
     } else if (this.ball.x > hw) {
       this.ball.x = hw;
       this.ball.vx = -Math.abs(this.ball.vx) * BALL_WALL_BOUNCE;
+      this.clearAftertouch();
       this.checkWallStars(1);
     }
 
@@ -1402,9 +1658,11 @@ export class GameSim {
       if (this.ball.z < -hl) {
         this.ball.z = -hl;
         this.ball.vz = Math.abs(this.ball.vz) * BALL_WALL_BOUNCE;
+        this.clearAftertouch();
       } else if (this.ball.z > hl) {
         this.ball.z = hl;
         this.ball.vz = -Math.abs(this.ball.vz) * BALL_WALL_BOUNCE;
+        this.clearAftertouch();
       }
     }
 
@@ -1424,6 +1682,7 @@ export class GameSim {
       if (vn < 0) {
         this.ball.vx -= (1 + BALL_WALL_BOUNCE) * vn * nx;
         this.ball.vz -= (1 + BALL_WALL_BOUNCE) * vn * nz;
+        this.clearAftertouch();
       }
     }
 
@@ -1435,6 +1694,7 @@ export class GameSim {
       const dz = this.ball.z - d.z;
       const dist = Math.hypot(dx, dz);
       if (dist < r && this.ball.y < 1.55) {
+        this.clearAftertouch();
         const nx = dist > 0.001 ? dx / dist : 1;
         const nz = dist > 0.001 ? dz / dist : 0;
         this.ball.x = d.x + nx * (r + 0.05);
@@ -1509,6 +1769,9 @@ export class GameSim {
   }
 
   private onGoalScored(scoringTeam: 0 | 1): void {
+    this.clearAftertouch();
+    this.ball.aftertouchSpin = 0;
+    this.ball.aftertouchLoft = 0;
     const col = scoringTeam === 0 ? '#52d1ff' : '#ff5252';
     if (this.mode === 'free_roam') {
       this.pendingEvents.push({
@@ -1534,6 +1797,7 @@ export class GameSim {
     const pts = this.awardPoints(scoringTeam, 10);
     const tname = scoringTeam === 0 ? 'BRUTAL DELUXE' : 'REVOLVER';
     this.kickoffPause = 1.65;
+    this.nextKickoffTeam = scoringTeam === 0 ? 1 : 0; // Conceding team restarts with possession!
     this.ball.vx *= 0.25;
     this.ball.vy *= 0.25;
     this.ball.vz *= 0.25;

@@ -509,6 +509,154 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
+/** Crisp glowing hexagonal honeycomb energy grid for Armored Hex-Forcefield goals */
+export function createHexForcefieldTexture(): THREE.CanvasTexture {
+  const W = 512;
+  const H = 256;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, W, H);
+
+  // Faint energy wash behind hexes
+  const wash = ctx.createLinearGradient(0, 0, 0, H);
+  wash.addColorStop(0.0, 'rgba(255, 255, 255, 0.14)');
+  wash.addColorStop(0.5, 'rgba(255, 255, 255, 0.05)');
+  wash.addColorStop(1.0, 'rgba(255, 255, 255, 0.16)');
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 0, W, H);
+
+  const r = 18;
+  const dx = r * 1.5;
+  const dy = r * Math.sqrt(3);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 2.0;
+  ctx.shadowColor = 'rgba(255, 255, 255, 0.85)';
+  ctx.shadowBlur = 6;
+
+  for (let col = -1; col < W / dx + 2; col++) {
+    for (let row = -1; row < H / dy + 2; row++) {
+      const cx = col * dx;
+      const cy = row * dy + (col % 2 === 0 ? 0 : dy * 0.5);
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i;
+        const px = cx + Math.cos(a) * (r - 1.5);
+        const py = cy + Math.sin(a) * (r - 1.5);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Crisp industrial welded steel diamond chain-link fence texture (zero wireframe triangles!) */
+export function createChainLinkTexture(): THREE.CanvasTexture {
+  const S = 256;
+  const c = document.createElement('canvas');
+  c.width = S;
+  c.height = S;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, S, S);
+
+  const step = 32;
+  ctx.lineCap = 'square';
+
+  // Dark steel wire core
+  ctx.strokeStyle = 'rgba(135, 152, 175, 0.88)';
+  ctx.lineWidth = 4.2;
+  for (let i = -S; i <= S * 2; i += step) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + S, S);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(i + S, 0);
+    ctx.lineTo(i, S);
+    ctx.stroke();
+  }
+
+  // Subtle metallic highlight along wire top edge
+  ctx.strokeStyle = 'rgba(220, 232, 248, 0.55)';
+  ctx.lineWidth = 1.4;
+  for (let i = -S; i <= S * 2; i += step) {
+    ctx.beginPath();
+    ctx.moveTo(i - 1, 0);
+    ctx.lineTo(i + S - 1, S);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(i + S - 1, 0);
+    ctx.lineTo(i - 1, S);
+    ctx.stroke();
+  }
+
+  // Welded node dots at intersections
+  ctx.fillStyle = 'rgba(200, 215, 232, 0.9)';
+  for (let y = 0; y <= S; y += step * 0.5) {
+    for (let x = 0; x <= S; x += step * 0.5) {
+      if (((x / (step * 0.5)) + (y / (step * 0.5))) % 2 === 0) {
+        ctx.beginPath();
+        ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3.5, 1.8);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** Faint holographic scanline laser curtain for Open Industrial Blast-Gate goals */
+export function createLaserCurtainTexture(): THREE.CanvasTexture {
+  const W = 256;
+  const H = 256;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, W, H);
+
+  // Soft vertical edge glow + horizontal emitter bars
+  const vGrad = ctx.createLinearGradient(0, 0, 0, H);
+  vGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.42)');
+  vGrad.addColorStop(0.15, 'rgba(255, 255, 255, 0.12)');
+  vGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.05)');
+  vGrad.addColorStop(0.85, 'rgba(255, 255, 255, 0.14)');
+  vGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.48)');
+  ctx.fillStyle = vGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Fine horizontal laser scanlines
+  for (let y = 4; y < H; y += 8) {
+    ctx.fillStyle = y % 32 === 4 ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.12)';
+    ctx.fillRect(0, y, W, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
 const DIGIT_BITMAPS: number[][] = [
   [0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e], // 0
   [0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e], // 1

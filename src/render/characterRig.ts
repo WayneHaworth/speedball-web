@@ -3,7 +3,11 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ARCHETYPE_STATS, type PlayerArchetype } from '../sim/constants.ts';
-import { raycastPitch2D } from '../sim/gameSim.ts';
+import {
+  findQuickPassTarget,
+  QUICK_PASS_CHARGE_THRESHOLD,
+  raycastPitch2D,
+} from '../sim/gameSim.ts';
 import type { PlayerState } from '../sim/types.ts';
 import { createContactShadowTexture, createTeamArmorTexture } from './textures.ts';
 
@@ -516,6 +520,7 @@ export class PlayerRigView {
   private aimBounceLine: THREE.Line;
   private aimConeLeft: THREE.Line;
   private aimConeRight: THREE.Line;
+  private passTargetRing: THREE.Mesh;
 
   constructor(
     scene: THREE.Scene,
@@ -644,6 +649,23 @@ export class PlayerRigView {
     this.aimBounceLine = makeLine(0xffd852, 0.85);
     this.aimConeLeft = makeLine(0xff9e38, 0.65);
     this.aimConeRight = makeLine(0xff9e38, 0.65);
+
+    // Mint-green highlight ring rendered beneath the auto-aim quick-pass target (<35% charge)
+    this.passTargetRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.72, 0.84, 36),
+      new THREE.MeshBasicMaterial({
+        color: 0x3dffb8,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.passTargetRing.rotation.x = -Math.PI / 2;
+    this.passTargetRing.position.y = 0.035;
+    this.passTargetRing.visible = false;
+    this.aimGroup.add(this.passTargetRing);
   }
 
   playPreview(anim: AnimKey): void {
@@ -680,7 +702,13 @@ export class PlayerRigView {
     this.currentAnim = key;
   }
 
-  update(dt: number, state: PlayerState, isLocalHuman: boolean, hasBall: boolean): void {
+  update(
+    dt: number,
+    state: PlayerState,
+    isLocalHuman: boolean,
+    hasBall: boolean,
+    allPlayers: PlayerState[] = [],
+  ): void {
     this.root.position.set(state.x, 0, state.z);
     this.root.rotation.y = state.yaw;
 
@@ -712,12 +740,13 @@ export class PlayerRigView {
 
     // Floor Aim Arrow (only for local human player while charging!)
     if (isLocalHuman && showCharge) {
-      this.updateAimPreview(state);
+      this.updateAimPreview(state, allPlayers);
     } else {
       this.aimCenterLine.visible = false;
       this.aimBounceLine.visible = false;
       this.aimConeLeft.visible = false;
       this.aimConeRight.visible = false;
+      this.passTargetRing.visible = false;
     }
 
     // Drive mocap animations
@@ -759,12 +788,53 @@ export class PlayerRigView {
     line.visible = true;
   }
 
-  private updateAimPreview(state: PlayerState): void {
+  private updateAimPreview(state: PlayerState, allPlayers: PlayerState[]): void {
     const stats = ARCHETYPE_STATS[this.archetype];
     const len = Math.hypot(state.aimX, state.aimZ);
     if (len < 0.01) return;
     const dx = state.aimX / len;
     const dz = state.aimZ / len;
+
+    // Under 35% charge: mirror releaseThrow()'s exact quick-pass auto-aim lock onto open teammates!
+    if (state.chargeRatio < QUICK_PASS_CHARGE_THRESHOLD) {
+      const passTarget = findQuickPassTarget(allPlayers, state, dx, dz);
+      if (passTarget) {
+        const pdx = passTarget.x - state.x;
+        const pdz = passTarget.z - state.z;
+        const pd = Math.hypot(pdx, pdz) || 1;
+        const ox = state.x + (pdx / pd) * 0.72;
+        const oz = state.z + (pdz / pd) * 0.72;
+        const ex = passTarget.x - (pdx / pd) * 0.78;
+        const ez = passTarget.z - (pdz / pd) * 0.78;
+
+        (this.aimCenterLine.material as THREE.LineBasicMaterial).color.setHex(0x3dffb8);
+        this.setLineSegment(this.aimCenterLine, ox, oz, ex, ez, 0.09);
+        this.aimBounceLine.visible = false;
+        this.aimConeLeft.visible = false;
+        this.aimConeRight.visible = false;
+
+        this.passTargetRing.position.set(passTarget.x, 0.035, passTarget.z);
+        const pulse = 1.0 + 0.08 * Math.sin(performance.now() * 0.014);
+        this.passTargetRing.scale.setScalar(pulse);
+        this.passTargetRing.visible = true;
+        return;
+      }
+      // No teammate in pass cone: show raw quick-throw aim line without shot spread/ricochet
+      this.passTargetRing.visible = false;
+      const ox = state.x + dx * 0.72;
+      const oz = state.z + dz * 0.72;
+      const maxLen = stats.aimMinLen + (stats.aimMaxLen - stats.aimMinLen) * state.chargeRatio;
+      const hit = raycastPitch2D(ox, oz, dx, dz, maxLen);
+      (this.aimCenterLine.material as THREE.LineBasicMaterial).color.setHex(0x47ebff);
+      this.setLineSegment(this.aimCenterLine, ox, oz, ox + dx * hit.t, oz + dz * hit.t, 0.09);
+      this.aimBounceLine.visible = false;
+      this.aimConeLeft.visible = false;
+      this.aimConeRight.visible = false;
+      return;
+    }
+
+    // Charged shot (>= 35%): disengage pass lock and show true archetype shot arrow!
+    this.passTargetRing.visible = false;
     const ox = state.x + dx * 0.72;
     const oz = state.z + dz * 0.72;
     const maxLen = stats.aimMinLen + (stats.aimMaxLen - stats.aimMinLen) * state.chargeRatio;

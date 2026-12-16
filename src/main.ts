@@ -83,6 +83,12 @@ async function bootstrap(): Promise<void> {
       cameraRig.matchMode = isMatch;
       cameraRig.resetView();
     },
+    onArenaStyleSelected: (openPitch) => {
+      arena.setOpenPitch(openPitch);
+    },
+    onGoalStyleSelected: (style) => {
+      arena.setGoalStyle(style);
+    },
     onDropBall: () => {
       if (roomClient.status.connected) roomClient.sendDropBall();
       else localSim.dropBallNearClient('local');
@@ -326,6 +332,7 @@ async function bootstrap(): Promise<void> {
         ps,
         ps.id === localPlayer.id,
         renderSnap.ball.carrierId === ps.id,
+        renderSnap.players,
       );
     }
 

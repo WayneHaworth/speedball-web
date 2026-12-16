@@ -77,6 +77,8 @@ export interface ArchetypeStats {
   aimMaxLen: number;
   aimRicochet: boolean;
   shotSpreadDeg: number;
+  /** Peak lateral Magnus curve angular speed (rad/s) during post-throw aftertouch */
+  aftertouchCurve: number;
 }
 
 export const ARCHETYPE_STATS: Record<PlayerArchetype, ArchetypeStats> = {
@@ -98,6 +100,7 @@ export const ARCHETYPE_STATS: Record<PlayerArchetype, ArchetypeStats> = {
     aimMaxLen: 9.4,
     aimRicochet: false,
     shotSpreadDeg: 8.0,
+    aftertouchCurve: 1.35,
   },
   striker: {
     moveSpeed: 8.9,
@@ -117,6 +120,7 @@ export const ARCHETYPE_STATS: Record<PlayerArchetype, ArchetypeStats> = {
     aimMaxLen: 18.8,
     aimRicochet: true,
     shotSpreadDeg: 1.0,
+    aftertouchCurve: 2.15,
   },
 };
 

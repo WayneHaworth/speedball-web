@@ -78,6 +78,12 @@ export interface BallState {
   lastTouchTeam: -1 | 0 | 1;
   pickupLockTimer: number;
   warpCooldown: number;
+  /** Remaining post-throw aftertouch steering window (seconds) */
+  aftertouchTimer: number;
+  /** Signed lateral curve intensity (-1 left .. +1 right) for spin/trail VFX */
+  aftertouchSpin: number;
+  /** Signed topspin dip (+1) vs backspin loft (-1) intensity */
+  aftertouchLoft: number;
 }
 
 export interface SimEvent {
