@@ -354,6 +354,9 @@ export class GameHUD {
     this.btnCopyLink.addEventListener('click', async () => {
       const code = this.roomInput.value.trim().toUpperCase() || 'BRUTAL';
       const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(code)}`;
+      if (this.btnJoinRoom.dataset.connected !== '1') {
+        cb.onJoinRoom(code);
+      }
       try {
         await navigator.clipboard.writeText(url);
         this.showBanner('INVITE LINK COPIED!', '#62f2ba', 1.2);
@@ -381,11 +384,20 @@ export class GameHUD {
   }
 
   setRoomStatus(st: RoomStatus): void {
+    if (st.connecting) {
+      this.btnJoinRoom.textContent = 'Cancel';
+      this.btnJoinRoom.dataset.connected = '1';
+      this.roomStatusEl.textContent = `Connecting P2P room ${st.roomCode}...`;
+      this.roomStatusEl.className = 'room-status';
+      this.teamRow.style.display = 'none';
+      return;
+    }
     if (st.connected) {
       this.btnJoinRoom.textContent = 'Leave';
       this.btnJoinRoom.dataset.connected = '1';
       this.roomInput.value = st.roomCode;
-      this.roomStatusEl.textContent = `Online in room ${st.roomCode} • ${st.playerCount} human(s) connected`;
+      const roleLabel = st.role === 'host' ? 'Hosting' : 'Joined';
+      this.roomStatusEl.textContent = `${roleLabel} ${st.roomCode} (P2P) • ${st.playerCount} player(s)`;
       this.roomStatusEl.className = 'room-status online';
       this.teamRow.style.display = 'flex';
       this.btnTeamBlue.classList.toggle('active', st.team === 0);

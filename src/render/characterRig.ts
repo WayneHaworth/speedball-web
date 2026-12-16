@@ -13,13 +13,15 @@ import { createContactShadowTexture, createTeamArmorTexture } from './textures.t
 
 export type AnimKey = 'idle' | 'run' | 'throw' | 'dive' | 'knockdown' | 'hit';
 
+const ASSET_BASE = import.meta.env.BASE_URL;
+
 const ANIM_URLS: Record<AnimKey, string> = {
-  idle: '/assets/animations/idle.fbx',
-  run: '/assets/animations/run.fbx',
-  throw: '/assets/animations/throw.fbx',
-  dive: '/assets/animations/dive_tackle.fbx',
-  knockdown: '/assets/animations/shoulder_hit.fbx',
-  hit: '/assets/animations/reaction.fbx',
+  idle: `${ASSET_BASE}assets/animations/idle.fbx`,
+  run: `${ASSET_BASE}assets/animations/run.fbx`,
+  throw: `${ASSET_BASE}assets/animations/throw.fbx`,
+  dive: `${ASSET_BASE}assets/animations/dive_tackle.fbx`,
+  knockdown: `${ASSET_BASE}assets/animations/shoulder_hit.fbx`,
+  hit: `${ASSET_BASE}assets/animations/reaction.fbx`,
 };
 
 function normBoneName(name: string): string {
@@ -449,8 +451,8 @@ export async function loadCharacterAssets(
 
   onProgress?.('Loading Brawler & Striker 3D models...');
   const [brawlerGltf, strikerGltf] = await Promise.all([
-    gltfLoader.loadAsync('/assets/models/speedball_brawler.glb'),
-    gltfLoader.loadAsync('/assets/models/speedball_striker.glb'),
+    gltfLoader.loadAsync(`${ASSET_BASE}assets/models/speedball_brawler.glb`),
+    gltfLoader.loadAsync(`${ASSET_BASE}assets/models/speedball_striker.glb`),
   ]);
 
   const brawlerSkinned = normalizeCharacterRoot(brawlerGltf.scene, 2.04);

@@ -31,11 +31,16 @@ async function bootstrap(): Promise<void> {
   localSim.addHuman('local', 0);
 
   const roomClient = new RoomClient();
+  const isGuest = (): boolean => roomClient.status.connected && roomClient.status.role === 'guest';
+  const isHost = (): boolean => roomClient.status.connected && roomClient.status.role === 'host';
   let prevSnap: SimSnapshot = localSim.getSnapshot();
   let latestSnap: SimSnapshot = localSim.getSnapshot();
   let netInterpTime = 0;
+  let guestInputAccum = 0;
   const NET_SNAP_INTERVAL = 1 / 30;
+  const GUEST_INPUT_INTERVAL = 1 / 45;
   let pendingOnlineEvents: SimSnapshot['events'] = [];
+  let pendingHostBroadcastEvents: SimSnapshot['events'] = [];
 
   const lerpAngle = (a: number, b: number, t: number): number => {
     let diff = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -74,7 +79,7 @@ async function bootstrap(): Promise<void> {
 
   const hud = new GameHUD(hudRoot, {
     onModeSelected: (isMatch) => {
-      if (roomClient.status.connected) {
+      if (isGuest()) {
         roomClient.sendMode(isMatch);
       } else {
         if (isMatch) localSim.startNewMatch();
@@ -90,11 +95,11 @@ async function bootstrap(): Promise<void> {
       arena.setGoalStyle(style);
     },
     onDropBall: () => {
-      if (roomClient.status.connected) roomClient.sendDropBall();
+      if (isGuest()) roomClient.sendDropBall();
       else localSim.dropBallNearClient('local');
     },
     onPreviewAnim: (anim) => {
-      const localId = roomClient.status.connected ? roomClient.status.clientId : 'local';
+      const localId = isGuest() ? roomClient.status.clientId : 'local';
       const activeP = latestSnap.players.find((p) => p.controlledBy === localId) ?? latestSnap.players[0];
       const rig = playerViews.find((v) => v.id === activeP.id);
       rig?.playPreview(anim);
@@ -130,8 +135,12 @@ async function bootstrap(): Promise<void> {
       latestSnap = localSim.getSnapshot();
     },
     onSwitchTeam: (team) => {
-      if (roomClient.status.connected) roomClient.sendTeam(team);
-      else localSim.setHumanTeam('local', team);
+      if (isGuest()) {
+        roomClient.sendTeam(team);
+      } else {
+        localSim.setHumanTeam('local', team);
+        roomClient.setLocalHostTeam(team);
+      }
     },
   });
 
@@ -145,6 +154,25 @@ async function bootstrap(): Promise<void> {
     latestSnap = snap;
     netInterpTime = 0;
     if (snap.events.length > 0) pendingOnlineEvents.push(...snap.events);
+  };
+  roomClient.onGuestJoin = (clientId, preferredTeam) => {
+    const session = localSim.addHuman(clientId, preferredTeam);
+    hud.showBanner('FRIEND JOINED ROOM!', '#62f2ba', 1.4);
+    return session.team;
+  };
+  roomClient.onGuestLeave = (clientId) => {
+    localSim.removeHuman(clientId);
+  };
+  roomClient.onGuestTeam = (clientId, team) => {
+    localSim.setHumanTeam(clientId, team);
+    return team;
+  };
+  roomClient.onGuestMode = (isMatch) => {
+    if (isMatch) localSim.startNewMatch();
+    else localSim.enterFreeRoam();
+  };
+  roomClient.onGuestDropBall = (clientId) => {
+    localSim.dropBallNearClient(clientId);
   };
 
   // Load Tripo GLBs + Mixamo/Tripo FBX animations
@@ -181,7 +209,7 @@ async function bootstrap(): Promise<void> {
         switchJustPressed = true;
       }
       if (e.code === 'KeyR') {
-        if (roomClient.status.connected) {
+        if (isGuest()) {
           roomClient.sendMode(latestSnap.mode === 'match');
         } else if (localSim.mode === 'match') {
           localSim.startNewMatch();
@@ -275,9 +303,13 @@ async function bootstrap(): Promise<void> {
     let frameEvents: SimSnapshot['events'] = [];
     let renderAlpha = 1.0;
 
-    if (roomClient.status.connected) {
-      const inp = buildCurrentInput();
-      roomClient.sendInput(inp);
+    if (isGuest()) {
+      guestInputAccum += rawDt;
+      if (guestInputAccum >= GUEST_INPUT_INTERVAL || primaryJustPressed || switchJustPressed) {
+        guestInputAccum = 0;
+        const inp = buildCurrentInput();
+        roomClient.sendInput(inp);
+      }
       netInterpTime += rawDt;
       renderAlpha = Math.min(1.0, netInterpTime / NET_SNAP_INTERVAL);
       if (pendingOnlineEvents.length > 0) {
@@ -289,10 +321,19 @@ async function bootstrap(): Promise<void> {
       while (accumulator >= FIXED_DT) {
         prevSnap = latestSnap;
         const inp = buildCurrentInput();
-        const map = new Map<string, HumanInput>([['local', inp]]);
+        const map = isHost() ? roomClient.consumeRemoteInputs() : new Map<string, HumanInput>();
+        map.set('local', inp);
         latestSnap = localSim.step(FIXED_DT, map);
         if (latestSnap.events.length > 0) {
           frameEvents.push(...latestSnap.events);
+          if (isHost()) pendingHostBroadcastEvents.push(...latestSnap.events);
+        }
+        if (isHost() && localSim.tick % 2 === 0) {
+          roomClient.broadcastSnapshot({
+            ...latestSnap,
+            events: pendingHostBroadcastEvents,
+          });
+          pendingHostBroadcastEvents = [];
         }
         accumulator -= FIXED_DT;
       }
@@ -313,7 +354,7 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    const localClientId = roomClient.status.connected ? roomClient.status.clientId : 'local';
+    const localClientId = isGuest() ? roomClient.status.clientId : 'local';
     const localPlayer =
       renderSnap.players.find((p) => p.controlledBy === localClientId) ?? renderSnap.players[0];
 
