@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { PMREMGenerator, WebGPURenderer } from 'three/webgpu';
+import { PMREMGenerator, PostProcessing, WebGPURenderer } from 'three/webgpu';
+import { pass } from 'three/tsl';
+import { bloom } from 'three/examples/jsm/tsl/display/BloomNode.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoomClient } from './net/roomClient.ts';
 import { ArenaScene } from './render/arenaScene.ts';
@@ -27,6 +29,14 @@ async function bootstrap(): Promise<void> {
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.0;
   await renderer.init();
+
+  // Selective HDR WebGPU Bloom (thresholded at 1.65 so matte white paint stays crisp while holograms, rings & LEDs glow!)
+  const postProcessing = new PostProcessing(renderer);
+  const scenePass = pass(scene, cameraRig.camera);
+  const scenePassColor = scenePass.getTextureNode('output');
+  const bloomPass = bloom(scenePassColor, 0.36, 0.42, 1.65);
+  postProcessing.outputNode = scenePassColor.add(bloomPass);
+  let bloomEnabled = true;
 
   // Image-based ambient light: without an environment map every metal surface (deck, walls, armour) only
   // lights up inside spotlight pools and falls to black elsewhere. A blurred studio room gives soft, even
@@ -184,6 +194,17 @@ async function bootstrap(): Promise<void> {
       else if (key === 'grimeOpacity') arena.setDeckGrimeOpacity(val);
       else if (key === 'decals') arena.setDeckDecals(val);
       else if (key === 'decalOpacity') arena.setDeckDecalOpacity(val);
+      else if (key === 'bloomStrength') bloomPass.strength.value = val;
+      else if (key === 'bloomRadius') bloomPass.radius.value = val;
+      else if (key === 'bloomThreshold') bloomPass.threshold.value = val;
+      else if (key === 'rimStrength') PlayerRigView.setRimStrength(val);
+      else if (key === 'rimPower') PlayerRigView.setRimPower(val);
+    },
+    onBloomToggle: (enabled) => {
+      bloomEnabled = enabled;
+    },
+    onRimColorChange: (hexOrTeam) => {
+      PlayerRigView.setRimColor(hexOrTeam);
     },
     onBallSpotColor: (val) => {
       if (val === 'team') arena.setBallSpotTeamAuto(true);
@@ -808,7 +829,11 @@ async function bootstrap(): Promise<void> {
     // Update HUD
     hud.update(rawDt, renderSnap);
 
-    renderer.render(scene, cameraRig.camera);
+    if (bloomEnabled) {
+      postProcessing.render();
+    } else {
+      renderer.render(scene, cameraRig.camera);
+    }
   }
 
   requestAnimationFrame(animate);

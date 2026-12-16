@@ -121,12 +121,12 @@ export class PlayerIndicator {
     const unselectedHex = team === 0 ? TEAM_COLOR_UNSELECTED_BLUE : TEAM_COLOR_UNSELECTED_RED;
     const selectedHex = team === 0 ? TEAM_COLOR_SELECTED_BLUE : TEAM_COLOR_SELECTED_RED;
 
-    // --- 1. Unselected thin team ring ---
+    // --- 1. Unselected thin team ring (HDR scalar so selective bloom catches it softly!) ---
     this.unselectedMat = this.trackMat(
       new THREE.MeshBasicMaterial({
-        color: unselectedHex,
+        color: new THREE.Color(unselectedHex).multiplyScalar(2.35),
         transparent: true,
-        opacity: 0.75,
+        opacity: 0.84,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
@@ -352,9 +352,9 @@ export class PlayerIndicator {
 
     this.tmpCore.copy(this.tmpPrimary).lerp(WHITE_COLOR, coreMix);
 
-    this.primaryMat.color.copy(this.tmpPrimary);
-    this.coreMat.color.copy(this.tmpCore);
-    this.auraMat.color.copy(this.tmpPrimary);
+    this.primaryMat.color.copy(this.tmpPrimary).multiplyScalar(2.45);
+    this.coreMat.color.copy(this.tmpCore).multiplyScalar(2.85);
+    this.auraMat.color.copy(this.tmpPrimary).multiplyScalar(1.45);
     this.auraMat.opacity = auraOpacity;
 
     this.floorGroup.scale.setScalar(floorScale);

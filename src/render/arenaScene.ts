@@ -589,20 +589,21 @@ export class ArenaScene {
         g.add(lug);
       }
 
-      // Glowing top eye disc
+      // Glowing top eye disc (HDR emissive so it blooms cleanly above threshold!)
       const eyeMat = new THREE.MeshStandardMaterial({
         color: 0x9ce8ff,
         emissive: new THREE.Color(0x52c8ff),
-        emissiveIntensity: 1.8,
+        emissiveIntensity: 3.4,
         roughness: 0.2,
       });
       const eye = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.06, 16), eyeMat);
       eye.position.y = 0.94;
       g.add(eye);
 
-      // Holographic pixel-matrix hit counter floating above dome
+      // Holographic pixel-matrix hit counter floating above dome (HDR color -> real neon hologram bloom!)
       const holoMat = new THREE.SpriteMaterial({
         map: getHoloDigitTexture(0),
+        color: new THREE.Color(1.9, 3.1, 4.0),
         transparent: true,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
@@ -774,7 +775,7 @@ export class ArenaScene {
       }
       if (d.flash > 0) {
         d.flash = Math.max(0, d.flash - dt * 3.5);
-        d.eyeMat.emissiveIntensity = 1.8 + d.flash * 5.0;
+        d.eyeMat.emissiveIntensity = 3.4 + d.flash * 7.0;
         const s = 1 + d.flash * 0.08;
         d.group.scale.set(s, 1 + d.flash * 0.04, s);
       }

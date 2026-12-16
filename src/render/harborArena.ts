@@ -166,7 +166,7 @@ function finishBoards(model: THREE.Object3D): void {
       mat.emissiveNode = vec3(0.136, 0.004, 0.008).mul(spill).mul(visible);
     } else if (led) {
       const core = smoothstep(0.0, 0.04, lightDistance).oneMinus();
-      mat.emissiveNode = vec3(0.74, 0.01, 0.016).add(vec3(1.05, 0.082, 0.057).mul(core));
+      mat.emissiveNode = vec3(1.6, 0.025, 0.038).add(vec3(2.4, 0.20, 0.14).mul(core));
     } else if (intake) {
       const bounce = smoothstep(0.96, 1.23, p.y).oneMinus();
       mat.emissiveNode = vec3(0.026, 0.024, 0.033).mul(bounce);
@@ -238,6 +238,19 @@ export class HarborArena {
       const northGoal = goalGltf.scene.clone(true);
       northGoal.position.set(0, 0, -PITCH_HALF_L);
       northGoal.rotation.y = Math.PI;
+      northGoal.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          const orig = m.material as THREE.MeshStandardMaterial;
+          if (orig && orig.name === 'HarborRedLED') {
+            const lm = orig.clone();
+            lm.color.setHex(0xff3844);
+            lm.emissive.setHex(0xff2a38);
+            lm.emissiveIntensity = 4.2;
+            m.material = lm;
+          }
+        }
+      });
       this.group.add(northGoal);
 
       const southGoal = goalGltf.scene.clone(true);
@@ -258,8 +271,9 @@ export class HarborArena {
             m.material = sm;
           } else if (orig.name === 'HarborRedLED') {
             const lm = orig.clone();
-            lm.color.setHex(0x38b6ff);
+            lm.color.setHex(0x4cc4ff);
             lm.emissive.setHex(0x38b6ff);
+            lm.emissiveIntensity = 4.2;
             m.material = lm;
           }
         }

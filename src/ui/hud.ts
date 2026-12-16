@@ -23,9 +23,12 @@ export interface HudCallbacks {
   onLightingChange: (
     key:
       | 'ambient' | 'key' | 'flood' | 'ballSpot' | 'ballCone' | 'bevel' | 'rough'
-      | 'tintVar' | 'grime' | 'grimeOpacity' | 'grimeScale' | 'decals' | 'decalOpacity',
+      | 'tintVar' | 'grime' | 'grimeOpacity' | 'grimeScale' | 'decals' | 'decalOpacity'
+      | 'bloomStrength' | 'bloomRadius' | 'bloomThreshold' | 'rimStrength' | 'rimPower',
     val: number,
   ) => void;
+  onBloomToggle: (enabled: boolean) => void;
+  onRimColorChange: (hexOrTeam: string | 'team') => void;
   onBallSpotColor: (hex: string | 'team') => void;
   onFloodTrackToggle: (enabled: boolean) => void;
   onTuningChange: (
@@ -237,6 +240,41 @@ export class GameHUD {
         </details>
 
         <details class="hud-acc" open>
+          <summary>BLOOM &amp; RIM LIGHT</summary>
+          <div class="hud-acc-body">
+            <button class="hud-btn active" id="btn-bloom-toggle">HDR Bloom: ON</button>
+            <div class="slider-row">
+              <div class="slider-head"><span>Bloom Strength</span><span id="val-bloom-str">0.36</span></div>
+              <input type="range" id="sl-bloom-str" min="0" max="1.5" step="0.02" value="0.36" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Bloom Radius</span><span id="val-bloom-rad">0.42</span></div>
+              <input type="range" id="sl-bloom-rad" min="0" max="1.0" step="0.02" value="0.42" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Bloom Threshold</span><span id="val-bloom-thr">1.65</span></div>
+              <input type="range" id="sl-bloom-thr" min="0.60" max="3.50" step="0.05" value="1.65" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Char Rim Strength</span><span id="val-rim-str">0.75</span></div>
+              <input type="range" id="sl-rim-str" min="0" max="2.5" step="0.05" value="0.75" />
+            </div>
+            <div class="slider-row">
+              <div class="slider-head"><span>Char Rim Tightness</span><span id="val-rim-pow">2.8</span></div>
+              <input type="range" id="sl-rim-pow" min="1.2" max="6.0" step="0.1" value="2.8" />
+            </div>
+            <div class="color-row">
+              <input type="color" id="rim-color-picker" value="#a8d4ff" title="Custom Character Rim Light Tint" />
+              <button class="swatch-btn" data-rim-col="#a8d4ff" style="background:#a8d4ff;" title="Ice Cyan"></button>
+              <button class="swatch-btn" data-rim-col="#ffffff" style="background:#ffffff;" title="Pure White"></button>
+              <button class="swatch-btn" data-rim-col="#ffd494" style="background:#ffd494;" title="Warm Stadium"></button>
+              <button class="swatch-btn" data-rim-col="#52e8ff" style="background:#52e8ff;" title="Electric Cyan"></button>
+              <button class="hud-btn active" id="btn-rim-team" style="padding:3px 6px;font-size:11px;">Team Tint</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="hud-acc">
           <summary>LIGHTING STUDIO</summary>
           <div class="hud-acc-body">
             <div class="slider-row">
@@ -480,6 +518,47 @@ export class GameHUD {
     bindSlider('#sl-grime-scale', '#val-grime-scale', (v) => `${v.toFixed(1)}m`, (v) => cb.onLightingChange('grimeScale', v));
     bindSlider('#sl-decals', '#val-decals', (v) => `${Math.round(v)}`, (v) => cb.onLightingChange('decals', v));
     bindSlider('#sl-decal-opacity', '#val-decal-opacity', (v) => v.toFixed(2), (v) => cb.onLightingChange('decalOpacity', v));
+
+    // HDR Bloom & Character Rim Light controls
+    let bloomOn = true;
+    const btnBloom = this.root.querySelector<HTMLButtonElement>('#btn-bloom-toggle')!;
+    btnBloom.addEventListener('click', () => {
+      bloomOn = !bloomOn;
+      btnBloom.textContent = `HDR Bloom: ${bloomOn ? 'ON' : 'OFF'}`;
+      btnBloom.classList.toggle('active', bloomOn);
+      cb.onBloomToggle(bloomOn);
+    });
+    bindSlider('#sl-bloom-str', '#val-bloom-str', (v) => v.toFixed(2), (v) => cb.onLightingChange('bloomStrength', v));
+    bindSlider('#sl-bloom-rad', '#val-bloom-rad', (v) => v.toFixed(2), (v) => cb.onLightingChange('bloomRadius', v));
+    bindSlider('#sl-bloom-thr', '#val-bloom-thr', (v) => v.toFixed(2), (v) => cb.onLightingChange('bloomThreshold', v));
+    bindSlider('#sl-rim-str', '#val-rim-str', (v) => v.toFixed(2), (v) => cb.onLightingChange('rimStrength', v));
+    bindSlider('#sl-rim-pow', '#val-rim-pow', (v) => v.toFixed(1), (v) => cb.onLightingChange('rimPower', v));
+
+    const rimPicker = this.root.querySelector<HTMLInputElement>('#rim-color-picker')!;
+    const rimSwatches = this.root.querySelectorAll<HTMLButtonElement>('[data-rim-col]');
+    const btnRimTeam = this.root.querySelector<HTMLButtonElement>('#btn-rim-team')!;
+    const clearRimActive = () => {
+      rimSwatches.forEach((s) => s.classList.remove('active'));
+      btnRimTeam.classList.remove('active');
+    };
+    rimPicker.addEventListener('input', () => {
+      clearRimActive();
+      cb.onRimColorChange(rimPicker.value);
+    });
+    rimSwatches.forEach((sw) => {
+      sw.addEventListener('click', () => {
+        const hex = sw.dataset.rimCol || '#a8d4ff';
+        rimPicker.value = hex;
+        clearRimActive();
+        sw.classList.add('active');
+        cb.onRimColorChange(hex);
+      });
+    });
+    btnRimTeam.addEventListener('click', () => {
+      clearRimActive();
+      btnRimTeam.classList.add('active');
+      cb.onRimColorChange('team');
+    });
 
     const btnFlood = this.root.querySelector<HTMLButtonElement>('#btn-flood-track')!;
     btnFlood.addEventListener('click', () => {

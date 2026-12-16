@@ -399,7 +399,7 @@ export class DeckFloor {
     const yellowM = m.yellowM.mul(0.90);
 
     const paintWear = float(1).sub(wearPatina.mul(0.3));
-    albedo = mix(albedo, color(0xf0f5fc), whiteM.mul(paintWear));
+    albedo = mix(albedo, color(0xc8d4e4), whiteM.mul(paintWear));
     albedo = mix(albedo, color(0xff5a5a), redM.mul(paintWear));
     albedo = mix(albedo, color(0x4cb4ff), blueM.mul(paintWear));
     albedo = mix(albedo, color(0xf2cf46), yellowM.mul(paintWear));
@@ -511,7 +511,7 @@ export class DeckFloor {
     const blueM = m.blueM.mul(0.96);
     const yellowM = m.yellowM.mul(0.94);
 
-    albedo = mix(albedo, color(0xf5f9ff), whiteM);
+    albedo = mix(albedo, color(0xcad6e6), whiteM);
     albedo = mix(albedo, color(0xff4a58), redM);
     albedo = mix(albedo, color(0x3cb4ff), blueM);
     albedo = mix(albedo, color(0xffd242), yellowM);

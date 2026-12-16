@@ -1,6 +1,22 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
-import { exp, float, mix, normalWorld, positionWorld, smoothstep, uniform, uv } from 'three/tsl';
+import {
+  clamp,
+  color,
+  dot,
+  exp,
+  float,
+  mix,
+  normalView,
+  normalWorld,
+  positionViewDirection,
+  positionWorld,
+  pow,
+  smoothstep,
+  uniform,
+  uv,
+  vec3,
+} from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -555,9 +571,15 @@ export class PlayerRigView {
   private aimConeRight: THREE.Line;
   private passTargetRing: THREE.Mesh;
 
-  // Shared live toggle uniform for character boot-sole & underside shader AO (0 = off, 1 = on)
+  // Shared live toggle & tuning uniforms for character boot AO + view-dependent Fresnel rim light!
   private static readonly charGroundAoEnabled = uniform(1);
+  private static readonly rimStrength = uniform(0.75);
+  private static readonly rimPower = uniform(2.8);
+  private static readonly rimTeamTint = uniform(1);
+  private static readonly rimCustomColor = uniform(new THREE.Color('#a8d4ff'));
   private static bootContactEnabled = true;
+
+  private readonly hitFlashUniform = uniform(0);
 
   static setCharGroundAoEnabled(enabled: boolean): void {
     PlayerRigView.charGroundAoEnabled.value = enabled ? 1 : 0;
@@ -565,6 +587,23 @@ export class PlayerRigView {
 
   static setBootContactEnabled(enabled: boolean): void {
     PlayerRigView.bootContactEnabled = enabled;
+  }
+
+  static setRimStrength(val: number): void {
+    PlayerRigView.rimStrength.value = val;
+  }
+
+  static setRimPower(val: number): void {
+    PlayerRigView.rimPower.value = val;
+  }
+
+  static setRimColor(hexOrTeam: string | 'team'): void {
+    if (hexOrTeam === 'team') {
+      PlayerRigView.rimTeamTint.value = 1;
+    } else {
+      PlayerRigView.rimTeamTint.value = 0;
+      PlayerRigView.rimCustomColor.value.set(hexOrTeam);
+    }
   }
 
   // Bone-tracked per-boot contact AO & torso ambient pool (zero-cost grounding!)
@@ -645,6 +684,16 @@ export class PlayerRigView {
           const groundAo = smoothstep(0.0, 0.34, positionWorld.y).mul(0.56).add(0.44);
           const hemiAo = smoothstep(-0.65, 0.35, normalWorld.y).mul(0.24).add(0.76);
           mat.aoNode = mix(float(1), groundAo.mul(hemiAo), PlayerRigView.charGroundAoEnabled);
+
+          // Tweakable upward-biased Fresnel rim light (keeps boot soles grounded while popping silhouettes!)
+          const nDotV = clamp(dot(normalView.normalize(), positionViewDirection.normalize()), 0.0, 1.0);
+          const fresnel = pow(float(1).sub(nDotV), PlayerRigView.rimPower);
+          const upBias = smoothstep(-0.28, 0.58, normalWorld.y);
+          const heightFade = smoothstep(0.14, 0.44, positionWorld.y);
+          const teamRimCol = color(team === 0 ? 0x5cc6ff : 0xff664a);
+          const rimCol = mix(PlayerRigView.rimCustomColor, teamRimCol, PlayerRigView.rimTeamTint);
+          const rimGlow = rimCol.mul(fresnel.mul(upBias).mul(heightFade).mul(PlayerRigView.rimStrength));
+          mat.emissiveNode = rimGlow.add(vec3(1, 1, 1).mul(this.hitFlashUniform));
 
           mesh.material = mat;
           this.bodyMats.push(mat);
@@ -825,10 +874,8 @@ export class PlayerRigView {
     // Update thin team ring + high-visibility selected-player indicator & volley stance pulse
     this.indicator.update(dt, state, isLocalHuman, indicatorStyle, selRingColorOverride);
 
-    // Hit flash feedback
-    for (const m of this.bodyMats) {
-      m.emissiveIntensity = state.hitFlash * 0.85;
-    }
+    // Hit flash feedback (drives per-player hitFlashUniform inside emissiveNode alongside Fresnel rim!)
+    this.hitFlashUniform.value = state.hitFlash * 0.85;
 
     // Overhead charge bar (debug only, see AIM_DEBUG)
     const showCharge = AIM_DEBUG.show && state.isCharging && (hasBall || state.volleyStance);
