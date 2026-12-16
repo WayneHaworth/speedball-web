@@ -13,6 +13,19 @@ import { createContactShadowTexture, createTeamArmorTexture } from './textures.t
 
 export type AnimKey = 'idle' | 'run' | 'throw' | 'dive' | 'knockdown' | 'hit';
 
+/**
+ * Aiming UI (floor aim lines, ricochet/spread previews, quick-pass target ring, overhead charge bar)
+ * is hidden in normal play so it doesn't pull you out of the game. Debug only:
+ * add ?debugAim to the URL, or press F8 to toggle at runtime.
+ */
+export const AIM_DEBUG = { show: new URLSearchParams(window.location.search).has('debugAim') };
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'F8') {
+    AIM_DEBUG.show = !AIM_DEBUG.show;
+    console.info('[debug] aim UI', AIM_DEBUG.show ? 'on' : 'off');
+  }
+});
+
 const ASSET_BASE = import.meta.env.BASE_URL;
 
 const ANIM_URLS: Record<AnimKey, string> = {
@@ -733,8 +746,8 @@ export class PlayerRigView {
       m.emissiveIntensity = state.hitFlash * 0.85;
     }
 
-    // Overhead charge bar
-    const showCharge = state.isCharging && hasBall;
+    // Overhead charge bar (debug only, see AIM_DEBUG)
+    const showCharge = AIM_DEBUG.show && state.isCharging && hasBall;
     this.chargeBg.visible = showCharge;
     this.chargeFill.visible = showCharge;
     if (showCharge) {
