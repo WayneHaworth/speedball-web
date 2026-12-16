@@ -6,7 +6,7 @@ import { ArenaScene } from './render/arenaScene.ts';
 import { CameraRig } from './render/cameraRig.ts';
 import { loadCharacterAssets, PlayerRigView } from './render/characterRig.ts';
 import { ROSTER_4V4 } from './sim/constants.ts';
-import { GameSim, predictLocalPlayerStep } from './sim/gameSim.ts';
+import { GameSim, predictLocalPlayerStep, TUNING } from './sim/gameSim.ts';
 import type { HumanInput, PlayerState, SimSnapshot } from './sim/types.ts';
 import { GameHUD } from './ui/hud.ts';
 
@@ -38,6 +38,7 @@ async function bootstrap(): Promise<void> {
 
   const backendName = (renderer.backend as { isWebGPUBackend?: boolean })?.isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 
+  let padDeadzone = 0.18;
   const localSim = new GameSim();
   localSim.addHuman('local', 0);
 
@@ -155,6 +156,10 @@ async function bootstrap(): Promise<void> {
       if (key === 'density') arena.smokeDensity = val;
       else if (key === 'speed') arena.smokeSpeed = val;
       else if (key === 'height') arena.smokeHeight = val;
+    },
+    onTuningChange: (key, val) => {
+      if (key === 'deadzone') padDeadzone = val;
+      else TUNING[key] = val;
     },
     onJoinRoom: (code) => roomClient.connect(code),
     onLeaveRoom: () => {
@@ -343,12 +348,12 @@ async function bootstrap(): Promise<void> {
   // ---- Gamepad (standard mapping: Xbox / PlayStation / most pads in Chrome) ----
   // Left stick: move (analog).  A/Cross or RT: shoot / pass / tackle (hold to charge).
   // X/Square, LB or RB: switch player.  (Right stick deliberately unused: one-stick play keeps it fast.)
-  const PAD_DEADZONE = 0.18;
+  // (padDeadzone is declared near the top of bootstrap so the HUD dial can change it)
   const prevPadButtons: boolean[] = [];
   const readStick = (x: number, y: number): [number, number] => {
     const m = Math.hypot(x, y);
-    if (m < PAD_DEADZONE) return [0, 0];
-    const scaled = Math.min(1, (m - PAD_DEADZONE) / (1 - PAD_DEADZONE));
+    if (m < padDeadzone) return [0, 0];
+    const scaled = Math.min(1, (m - padDeadzone) / (1 - padDeadzone));
     return [(x / m) * scaled, (y / m) * scaled];
   };
   let lastActivePadIndex = -1;

@@ -40,10 +40,23 @@ function moveToward(cur: number, target: number, maxDelta: number): number {
   return cur + Math.sign(target - cur) * maxDelta;
 }
 
-/** Speed multiplier while charging a throw (slow enough to line up a shot, fast enough to keep flowing). */
-export const CHARGE_MOVE_SCALE = 0.5;
-/** How fast (rad/s) the throw aim swings toward the movement direction while charging on keyboard. */
-export const CHARGE_AIM_TURN_RATE = 14.0;
+/**
+ * Live-tunable gameplay feel (driven by the GAMEPLAY DIALS sliders in the HUD).
+ * - chargeMoveScale: speed multiplier while charging a throw
+ * - aimTurnRate: rad/s the throw aim swings toward the stick while charging
+ * - chipLift: upward accel from pull-back aftertouch (gravity is 28, so > 28 genuinely climbs)
+ * - chipCeiling: chips stop climbing at this height (crossbar 3.2; outfield catch height ~1.9)
+ * - aftertouchWindow: multiplier on how long after release aftertouch stays active
+ * - curveStrength: multiplier on sideways aftertouch bend
+ */
+export const TUNING = {
+  chargeMoveScale: 0.5,
+  aimTurnRate: 14.0,
+  chipLift: 60.0,
+  chipCeiling: 4.5,
+  aftertouchWindow: 1.0,
+  curveStrength: 1.0,
+};
 
 /**
  * Shared aim update while a human is charging a throw (used by both the authoritative sim and
@@ -69,7 +82,7 @@ export function updateChargeAim(p: PlayerState, dt: number, inp: HumanInput, mx:
   let diff = tgt - cur;
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
-  const maxStep = CHARGE_AIM_TURN_RATE * dt;
+  const maxStep = TUNING.aimTurnRate * dt;
   const ang = cur + Math.max(-maxStep, Math.min(maxStep, diff));
   p.aimX = Math.cos(ang);
   p.aimZ = Math.sin(ang);
@@ -86,10 +99,6 @@ function randRange(lo: number, hi: number): number {
 }
 
 export const QUICK_PASS_CHARGE_THRESHOLD = 0.35;
-/** Upward acceleration from pull-back aftertouch (gravity is 28, so this genuinely lifts the ball). */
-export const AFTERTOUCH_CHIP_LIFT = 46.0;
-/** Chips stop climbing here (crossbar is at 3.2, outfield players can't catch above ~1.9). */
-export const AFTERTOUCH_CHIP_CEILING = 2.9;
 
 /**
  * Shared quick-pass target selector used by both simulation (`releaseThrow`)
@@ -296,7 +305,7 @@ export function predictLocalPlayerStep(
     }
 
     let maxSpd = hasBall ? stats.carrySpeed : stats.moveSpeed;
-    if (p.isCharging) maxSpd *= CHARGE_MOVE_SCALE;
+    if (p.isCharging) maxSpd *= TUNING.chargeMoveScale;
     p.vx = moveToward(p.vx, desiredX * maxSpd, stats.accel * dt);
     p.vz = moveToward(p.vz, desiredZ * maxSpd, stats.accel * dt);
   }
@@ -934,7 +943,7 @@ export class GameSim {
       }
 
       let maxSpd = hasBall ? stats.carrySpeed : stats.moveSpeed;
-      if (p.isCharging) maxSpd *= CHARGE_MOVE_SCALE;
+      if (p.isCharging) maxSpd *= TUNING.chargeMoveScale;
       p.vx = moveToward(p.vx, desiredX * maxSpd, stats.accel * dt);
       p.vz = moveToward(p.vz, desiredZ * maxSpd, stats.accel * dt);
     }
@@ -1103,7 +1112,7 @@ export class GameSim {
         }
         p.chargeRatio = Math.min(1, p.chargeRatio + dt / stats.shotChargeTime);
 
-        // Same controls as normal running, just slowed (CHARGE_MOVE_SCALE); aim follows movement or cursor
+        // Same controls as normal running, just slowed (TUNING.chargeMoveScale); aim follows movement or cursor
         updateChargeAim(p, dt, inp, mx, mz);
         return { x: mx, z: mz };
       } else if (p.isCharging) {
@@ -1176,9 +1185,9 @@ export class GameSim {
     if (p.controlledBy !== null && (charge >= QUICK_PASS_CHARGE_THRESHOLD || !usedAutoPass)) {
       const power = lerp(0.55, 1.0, clamp((charge - 0.15) / 0.85, 0, 1));
       this.aftertouchClientId = p.controlledBy;
-      this.aftertouchMaxTime = lerp(0.55, 0.98, charge);
+      this.aftertouchMaxTime = lerp(0.55, 0.98, charge) * TUNING.aftertouchWindow;
       this.ball.aftertouchTimer = this.aftertouchMaxTime;
-      this.aftertouchCurveRate = stats.aftertouchCurve * power;
+      this.aftertouchCurveRate = stats.aftertouchCurve * power * TUNING.curveStrength;
       this.aftertouchPower = power;
       this.ball.aftertouchSpin = 0;
       this.ball.aftertouchLoft = 0;
@@ -1729,8 +1738,8 @@ export class GameSim {
         } else if (along < -0.15) {
           // Sensible Soccer style chip: pulling back just after release lifts the ball decisively
           // (stronger than gravity, so it really climbs), capped below the crossbar so lobs can still score.
-          if (this.ball.y < AFTERTOUCH_CHIP_CEILING) {
-            this.ball.vy += -along * AFTERTOUCH_CHIP_LIFT * this.aftertouchPower * fade * dt;
+          if (this.ball.y < TUNING.chipCeiling) {
+            this.ball.vy += -along * TUNING.chipLift * this.aftertouchPower * fade * dt;
           } else if (this.ball.vy > 0) {
             this.ball.vy *= 0.6;
           }
