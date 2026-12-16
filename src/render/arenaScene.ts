@@ -84,7 +84,7 @@ export class ArenaScene {
   private ballSpot: THREE.SpotLight;
   private ballSpotTarget: THREE.Object3D;
   private ballSpotCur = new THREE.Vector3(0, 0, 0);
-  private ballSpotBaseColor = new THREE.Color('#ff7a1a');
+  private ballSpotBaseColor = new THREE.Color('#fff1dc');
   private ballSpotTeamAuto = false;
   private domes: DomeVisual[] = [];
   private starMats: THREE.MeshStandardMaterial[] = [];
@@ -120,33 +120,38 @@ export class ArenaScene {
   smokeHeight = 0.20;
   private pitchTex: PitchTextures;
   private pomDepthUniform = uniform(0.06);
-  private bevelStrengthUniform = uniform(0.10);
-  private cavityAoUniform = uniform(0.0);
-  private floorRoughScaleUniform = uniform(1.85);
+  private bevelStrengthUniform = uniform(0.35);
+  private cavityAoUniform = uniform(0.35);
+  private floorRoughScaleUniform = uniform(1.30);
   private smokeWindAngle = (338 * Math.PI) / 180;
   private time = 0;
 
   constructor(scene: THREE.Scene) {
     scene.add(this.group);
-    scene.background = new THREE.Color(0x05080f);
-    scene.fog = new THREE.FogExp2(0x090f1a, 0.011);
+    scene.background = new THREE.Color(0x0b1119);
+    scene.fog = new THREE.FogExp2(0x182230, 0.0065);
 
     // 1. Lighting: Clean crisp stadium hemisphere + key + 3 pitch floodlights + Amber Orange ball tracker!
-    this.ambientLight = new THREE.HemisphereLight(0x5274a8, 0x101622, 1.10);
+    this.ambientLight = new THREE.HemisphereLight(0x9db8dc, 0x2a3442, 0.90);
     this.group.add(this.ambientLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xa8c6f0, 1.40);
+    this.keyLight = new THREE.DirectionalLight(0xe6efff, 1.80);
     this.keyLight.position.set(10, 26, 12);
     this.group.add(this.keyLight);
 
+    // Cool back/rim light from the far end so players read with a bright edge against the deck
+    const rimLight = new THREE.DirectionalLight(0x8fc0ff, 1.10);
+    rimLight.position.set(-8, 9, -26);
+    this.group.add(rimLight);
+
     // 3 Pitch Stadium Floodlights (even architectural arena coverage)
     const floodSpecs: [THREE.Vector3, THREE.Vector3, number, number, number][] = [
-      [new THREE.Vector3(0, 19.5, 0), new THREE.Vector3(0, 0, 0), 990, (34 * Math.PI) / 180, 0xd8ecff],
-      [new THREE.Vector3(-9.5, 17.5, -13.0), new THREE.Vector3(0, 0, -14.0), 990, (34 * Math.PI) / 180, 0xcbe4ff],
-      [new THREE.Vector3(9.5, 17.5, 13.0), new THREE.Vector3(0, 0, 14.0), 990, (34 * Math.PI) / 180, 0xcbe4ff],
+      [new THREE.Vector3(0, 19.5, 0), new THREE.Vector3(0, 0, 0), 520, (42 * Math.PI) / 180, 0xe4f0ff],
+      [new THREE.Vector3(-9.5, 17.5, -13.0), new THREE.Vector3(0, 0, -14.0), 520, (42 * Math.PI) / 180, 0xdcebff],
+      [new THREE.Vector3(9.5, 17.5, 13.0), new THREE.Vector3(0, 0, 14.0), 520, (42 * Math.PI) / 180, 0xdcebff],
     ];
     for (const [pos, rest, intensity, angle, col] of floodSpecs) {
-      const spot = new THREE.SpotLight(col, intensity, 68, angle, 0.65, 1.35);
+      const spot = new THREE.SpotLight(col, intensity, 68, angle, 1.0, 1.35);
       spot.position.copy(pos);
       spot.castShadow = true;
       spot.shadow.mapSize.set(1024, 1024);
@@ -163,7 +168,7 @@ export class ArenaScene {
     }
 
     // 4th Dedicated Hero Ball-Tracker Spotlight (tight punchy customizable tint beam locked onto the steel ball!)
-    this.ballSpot = new THREE.SpotLight(this.ballSpotBaseColor.getHex(), 950, 72, (16 * Math.PI) / 180, 0.62, 1.25);
+    this.ballSpot = new THREE.SpotLight(this.ballSpotBaseColor.getHex(), 380, 72, (20 * Math.PI) / 180, 0.85, 1.25);
     this.ballSpot.position.set(0, 21.0, 2.0);
     this.ballSpot.castShadow = true;
     this.ballSpot.shadow.mapSize.set(2048, 2048);
@@ -244,7 +249,7 @@ export class ArenaScene {
     // Outer dark steel apron
     const apron = new THREE.Mesh(
       new THREE.BoxGeometry(PITCH_HALF_W * 2 + 12, 0.6, PITCH_HALF_L * 2 + 14),
-      new THREE.MeshStandardMaterial({ color: 0x090d14, metalness: 0.6, roughness: 0.55 }),
+      new THREE.MeshStandardMaterial({ color: 0x141b26, metalness: 0.6, roughness: 0.55 }),
     );
     apron.position.y = -0.31;
     apron.receiveShadow = true;
@@ -256,7 +261,7 @@ export class ArenaScene {
     this.group.add(this.openPitchGroup);
     this.buildWallsAndGoals();
     this.buildOpenPitchGoalsAndCurbs();
-    this.setOpenPitch(true);
+    this.setOpenPitch(false);
 
     // 4. 4 Treaded Bounce Domes + Holographic Pixel Score Counters
     this.buildBounceDomes();
@@ -311,14 +316,15 @@ export class ArenaScene {
 
   private buildWallsAndGoals(): void {
     const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x161f2c,
-      metalness: 0.68,
-      roughness: 0.42,
+      color: 0x3a4a5f,
+      metalness: 0.55,
+      roughness: 0.48,
     });
     const trimMat = new THREE.MeshStandardMaterial({
-      color: 0x26354a,
-      metalness: 0.78,
-      roughness: 0.34,
+      color: 0x44566e,
+      metalness: 0.6,
+      roughness: 0.4,
+      side: THREE.DoubleSide,
     });
     const ledMat = new THREE.MeshBasicMaterial({
       map: this.ledTex,
@@ -332,10 +338,15 @@ export class ArenaScene {
       w.receiveShadow = true;
       this.indoorWallsGroup.add(w);
 
-      // Curved lower steel cove kick-plate
-      const cove = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, PITCH_HALF_L * 2, 8), trimMat);
+      // Curved quarter-pipe cove where deck meets wall (visual only, physics walls unchanged)
+      const coveR = 0.75;
+      const cove = new THREE.Mesh(
+        new THREE.CylinderGeometry(coveR, coveR, PITCH_HALF_L * 2, 16, 1, true, side > 0 ? 0 : -Math.PI / 2, Math.PI / 2),
+        trimMat,
+      );
       cove.rotation.x = Math.PI / 2;
-      cove.position.set(side * (PITCH_HALF_W + 0.14), 0.18, 0);
+      cove.position.set(side * (PITCH_HALF_W - coveR), coveR, 0);
+      cove.receiveShadow = true;
       this.indoorWallsGroup.add(cove);
 
       // Glowing LED stadium ribbon above wall
@@ -624,8 +635,9 @@ export class ArenaScene {
   }
 
   private buildBounceDomes(): void {
-    const drumMat = new THREE.MeshStandardMaterial({ color: 0x19202b, metalness: 0.78, roughness: 0.36 });
-    const lugMat = new THREE.MeshStandardMaterial({ color: 0x26303f, metalness: 0.72, roughness: 0.42 });
+    // Rubbery tyre-style bumpers (matte, dark) like the reference arena
+    const drumMat = new THREE.MeshStandardMaterial({ color: 0x2a313b, metalness: 0.25, roughness: 0.72 });
+    const lugMat = new THREE.MeshStandardMaterial({ color: 0x1b2028, metalness: 0.08, roughness: 0.9 });
     const grimeTex = createContactShadowTexture();
     const grimeMat = new THREE.MeshBasicMaterial({
       map: grimeTex,

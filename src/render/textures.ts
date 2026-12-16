@@ -257,19 +257,19 @@ export function createPitchTextures(initialSeamGap = 3.8): PitchTextures {
     }
 
     // Paint Albedo, Roughness & Metalness Canvases
-    ctx.fillStyle = '#1b2432';
+    ctx.fillStyle = '#2a333f';
     ctx.fillRect(0, 0, W, H);
     rctx.fillStyle = '#686868';
     rctx.fillRect(0, 0, W, H);
-    mctx.fillStyle = '#c8c8c8';
+    mctx.fillStyle = '#a8a8a8';
     mctx.fillRect(0, 0, W, H);
 
     for (let gx = 0; gx < cols; gx++) {
       for (let gy = 0; gy < rows; gy++) {
         const hVal = Math.sin(gx * 12.9898 + gy * 78.233) * 43758.5453;
         const frac = hVal - Math.floor(hVal);
-        const shade = Math.round(25 + frac * 12);
-        ctx.fillStyle = `rgb(${shade}, ${shade + 8}, ${shade + 18})`;
+        const shade = Math.round(46 + frac * 12);
+        ctx.fillStyle = `rgb(${shade}, ${shade + 8}, ${shade + 17})`;
         ctx.fillRect(gx * cw + 1, gy * ch + 1, cw - 2, ch - 2);
 
         const rv = Math.round(88 + frac * 34);

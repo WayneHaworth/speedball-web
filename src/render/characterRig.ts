@@ -557,8 +557,8 @@ export class PlayerRigView {
             mat.map = createTeamArmorTexture(mat.map, team === 1);
           }
           // Keep armor satin & bare skin matte (no wet plastic sheen!)
-          mat.roughness = Math.max(0.62, mat.roughness);
-          mat.metalness = Math.min(0.28, mat.metalness);
+          mat.roughness = Math.max(0.5, mat.roughness);
+          mat.metalness = Math.min(0.4, mat.metalness);
           mat.emissive = new THREE.Color(0xffffff);
           mat.emissiveIntensity = 0;
           mesh.material = mat;

@@ -4,8 +4,8 @@ export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
   // Classic steep vertical Speedball 2 overhead view (dead-straight centered, full pitch width & all 4 domes framed!)
   orbitYaw = 0.0;
-  orbitPitch = 0.86; // ~49 deg steep broadcast angle
-  distance = 22.5;
+  orbitPitch = 0.80; // ~46 deg broadcast angle (slightly lower so the arena walls read)
+  distance = 20.5;
   matchMode = false;
 
   private focus = new THREE.Vector3(0, 0.6, 0.0);
@@ -15,7 +15,7 @@ export class CameraRig {
   private lastY = 0;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.2, 160);
+    this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.2, 160);
 
     canvas.addEventListener('pointerdown', (e) => {
       if (e.button === 0) {
@@ -64,8 +64,8 @@ export class CameraRig {
 
   resetView(): void {
     this.orbitYaw = 0.0;
-    this.orbitPitch = 0.86;
-    this.distance = this.matchMode ? 23.5 : 22.5;
+    this.orbitPitch = 0.80;
+    this.distance = this.matchMode ? 21.5 : 20.5;
   }
 
   addShake(amount: number): void {

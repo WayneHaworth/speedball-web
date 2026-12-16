@@ -90,10 +90,10 @@ export class GameHUD {
           <button class="hud-btn" id="btn-start-match">Start Match</button>
         </div>
         <div class="btn-row">
-          <button class="hud-btn active" id="btn-open-pitch">Open Pitch</button>
-          <button class="hud-btn" id="btn-indoor-arena">Indoor Walls</button>
+          <button class="hud-btn" id="btn-open-pitch">Open Pitch</button>
+          <button class="hud-btn active" id="btn-indoor-arena">Indoor Walls</button>
         </div>
-        <div class="btn-grid" id="goal-style-row">
+        <div class="btn-grid" id="goal-style-row" style="display:none;">
           <button class="hud-btn" data-goal="hex">Hex Gate</button>
           <button class="hud-btn" data-goal="cage">Steel Cage</button>
           <button class="hud-btn active" data-goal="gate">Blast Gate</button>
@@ -142,30 +142,31 @@ export class GameHUD {
       <div class="hud-panel right-panel hud-hideable" id="right-panel">
         <div class="section-title">LIGHTING STUDIO</div>
         <div class="slider-row">
-          <div class="slider-head"><span>Ambient Fill</span><span id="val-ambient">1.10</span></div>
-          <input type="range" id="sl-ambient" min="0" max="2" step="0.05" value="1.10" />
+          <div class="slider-head"><span>Ambient Fill</span><span id="val-ambient">0.90</span></div>
+          <input type="range" id="sl-ambient" min="0" max="2" step="0.05" value="0.90" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Key Light</span><span id="val-key">1.40</span></div>
-          <input type="range" id="sl-key" min="0" max="2" step="0.05" value="1.40" />
+          <div class="slider-head"><span>Key Light</span><span id="val-key">1.80</span></div>
+          <input type="range" id="sl-key" min="0" max="3" step="0.05" value="1.80" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Pitch Floods</span><span id="val-flood">990</span></div>
-          <input type="range" id="sl-flood" min="0" max="1200" step="10" value="990" />
+          <div class="slider-head"><span>Pitch Floods</span><span id="val-flood">520</span></div>
+          <input type="range" id="sl-flood" min="0" max="1200" step="10" value="520" />
         </div>
 
         <div class="section-title" style="margin-top:4px;">BALL SPOTLIGHT</div>
         <div class="slider-row">
-          <div class="slider-head"><span>Ball Beam Power</span><span id="val-ball-spot">950</span></div>
-          <input type="range" id="sl-ball-spot" min="0" max="2200" step="20" value="950" />
+          <div class="slider-head"><span>Ball Beam Power</span><span id="val-ball-spot">380</span></div>
+          <input type="range" id="sl-ball-spot" min="0" max="2200" step="20" value="380" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Ball Beam Cone</span><span id="val-ball-cone">16°</span></div>
-          <input type="range" id="sl-ball-cone" min="8" max="36" step="1" value="16" />
+          <div class="slider-head"><span>Ball Beam Cone</span><span id="val-ball-cone">20°</span></div>
+          <input type="range" id="sl-ball-cone" min="8" max="36" step="1" value="20" />
         </div>
         <div class="color-row">
-          <input type="color" id="ball-spot-color" value="#ff7a1a" title="Custom Ball Spotlight Tint" />
-          <button class="swatch-btn active" data-spot-col="#ff7a1a" style="background:#ff7a1a;" title="Amber Orange"></button>
+          <input type="color" id="ball-spot-color" value="#fff1dc" title="Custom Ball Spotlight Tint" />
+          <button class="swatch-btn active" data-spot-col="#fff1dc" style="background:#fff1dc;" title="Stadium White"></button>
+          <button class="swatch-btn" data-spot-col="#ff7a1a" style="background:#ff7a1a;" title="Amber Orange"></button>
           <button class="swatch-btn" data-spot-col="#42c8ff" style="background:#42c8ff;" title="Ice Cyan"></button>
           <button class="swatch-btn" data-spot-col="#ffb838" style="background:#ffb838;" title="Solar Gold"></button>
           <button class="swatch-btn" data-spot-col="#ff4050" style="background:#ff4050;" title="Crimson"></button>
@@ -184,16 +185,16 @@ export class GameHUD {
           <input type="range" id="sl-pom" min="0" max="0.16" step="0.005" value="0.06" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Bevel Sharpness</span><span id="val-bevel">0.10x</span></div>
-          <input type="range" id="sl-bevel" min="0" max="3.0" step="0.05" value="0.10" />
+          <div class="slider-head"><span>Bevel Sharpness</span><span id="val-bevel">0.35x</span></div>
+          <input type="range" id="sl-bevel" min="0" max="3.0" step="0.05" value="0.35" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Trench Darkness</span><span id="val-ao">0.00</span></div>
-          <input type="range" id="sl-ao" min="0" max="1.0" step="0.05" value="0.00" />
+          <div class="slider-head"><span>Trench Darkness</span><span id="val-ao">0.35</span></div>
+          <input type="range" id="sl-ao" min="0" max="1.0" step="0.05" value="0.35" />
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>Steel Roughness</span><span id="val-rough">1.85x</span></div>
-          <input type="range" id="sl-rough" min="0.45" max="2.20" step="0.05" value="1.85" />
+          <div class="slider-head"><span>Steel Roughness</span><span id="val-rough">1.30x</span></div>
+          <input type="range" id="sl-rough" min="0.45" max="2.20" step="0.05" value="1.30" />
         </div>
       </div>
 

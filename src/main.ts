@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { WebGPURenderer } from 'three/webgpu';
+import { PMREMGenerator, WebGPURenderer } from 'three/webgpu';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RoomClient } from './net/roomClient.ts';
 import { ArenaScene } from './render/arenaScene.ts';
 import { CameraRig } from './render/cameraRig.ts';
@@ -21,9 +22,19 @@ async function bootstrap(): Promise<void> {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  // Neutral tone mapping keeps team colours clean and highlights soft (closer to a modern UE broadcast look than ACES)
+  renderer.toneMapping = THREE.NeutralToneMapping;
+  renderer.toneMappingExposure = 1.0;
   await renderer.init();
+
+  // Image-based ambient light: without an environment map every metal surface (deck, walls, armour) only
+  // lights up inside spotlight pools and falls to black elsewhere. A blurred studio room gives soft, even
+  // reflections everywhere, which is most of the "reference" look.
+  const pmrem = new PMREMGenerator(renderer);
+  const envRT = await pmrem.fromSceneAsync(new RoomEnvironment(), 0.04);
+  scene.environment = envRT.texture;
+  scene.environmentIntensity = 0.42;
+  pmrem.dispose();
 
   const backendName = (renderer.backend as { isWebGPUBackend?: boolean })?.isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 
