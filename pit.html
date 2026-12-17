@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" href="data:," />
-    <title>The Pit · 1v1</title>
+    <title>The Pit</title>
     <style>
       * {
         box-sizing: border-box;
@@ -39,7 +39,8 @@
         margin-right: 5px;
         color: white;
       }
-      aside {
+      aside,
+      #friends {
         position: fixed;
         top: 14px;
         right: 14px;
@@ -76,6 +77,10 @@
         cursor: pointer;
         margin: 0;
       }
+      input[type='checkbox'] {
+        width: 17px;
+        height: 17px;
+      }
       button {
         background: #303b49;
         color: white;
@@ -102,17 +107,142 @@
       button:hover {
         filter: brightness(1.15);
       }
+      #play {
+        position: fixed;
+        right: 14px;
+        top: 14px;
+        padding: 9px 14px;
+        background: #15212eee;
+        border: 1px solid #526479;
+        font-weight: 650;
+      }
+      #friends {
+        width: min(328px, 94vw);
+        padding: 20px;
+      }
+      #friends p {
+        color: #becad7;
+        line-height: 1.45;
+        margin: 12px 0 0;
+        font-size: 13px;
+      }
+      #friends .actions button {
+        font-size: 14px;
+        flex: 1;
+      }
+      #friends button[aria-pressed='true'],
+      #local,
+      #join {
+        background: #68d7ff;
+        color: #091a29;
+      }
+      #friends .actions button[aria-pressed] {
+        padding: 11px 0;
+      }
+      #friends small {
+        font-weight: 450;
+        display: block;
+        margin-top: 4px;
+        font-size: 12px;
+      }
+      #code {
+        width: 65%;
+        cursor: text;
+        border: 1px solid #586475;
+        font-size: 15px;
+        background: #1b2531;
+        color: white;
+        border-radius: 4px;
+        padding: 8px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+      }
+      #code::placeholder {
+        text-transform: none;
+        letter-spacing: normal;
+      }
+      #friends form {
+        border-top: 1px solid #364355;
+        margin-top: 16px;
+        padding-top: 16px;
+      }
+      #invite {
+        display: block;
+        color: #70ffad;
+        font: 700 24px monospace;
+        letter-spacing: 0.1em;
+        user-select: text;
+        margin-top: 12px;
+      }
+      #notice:empty,
+      #invite:empty {
+        display: none;
+      }
+      #friends #notice {
+        color: #8cdfef;
+      }
+      #leave {
+        width: 100%;
+        margin-top: 16px;
+        padding: 10px;
+      }
+      #friends #copy {
+        margin-top: 10px;
+        padding: 9px;
+        width: 100%;
+      }
+      #play:has(~ aside:not([hidden])),
+      #play:has(~ #friends:not([hidden])) {
+        visibility: hidden;
+      }
+      @media (max-width: 800px) {
+        footer {
+          gap: 4px 12px;
+        }
+      }
     </style>
   </head>
   <body>
     <div id="status">Loading the pit…</div>
     <footer></footer>
+    <button id="play">Play together</button>
+    <section id="friends" hidden>
+      <header>Play together<button id="hide" aria-label="Close multiplayer">✕</button></header>
+      <div id="choose">
+        <div class="actions">
+          <button id="coop" aria-pressed="true">Co-op<small>Us vs two bots</small></button>
+          <button id="versus" aria-pressed="false">Versus<small>One bot each</small></button>
+        </div>
+        <p id="lineup"></p>
+        <div class="actions"><button id="local">Same PC</button><button id="host">Host online</button></div>
+        <p>Share a keyboard or use two controllers. With one controller, it goes to P2.</p>
+        <form class="actions" id="connect">
+          <input
+            type="text"
+            id="code"
+            aria-label="Room code"
+            placeholder="Room code"
+            autocomplete="off"
+            maxlength="7"
+            spellcheck="false"
+          />
+          <button id="join">Join</button>
+        </form>
+      </div>
+      <p id="notice" role="status"></p>
+      <strong id="invite"></strong>
+      <button id="copy" hidden>Copy invite link</button>
+      <button id="leave" hidden>Leave match</button>
+    </section>
     <aside hidden>
       <header>Impact tuning<button id="close" aria-label="Close">✕</button></header>
       <div class="actions">
         <button id="randomize">Randomize</button>
         <button id="restore">Reset to defaults</button>
       </div>
+      <label>2v2 · Runner teammates <input type="checkbox" id="doubles" checked /></label>
+      <label>Bank shots only <input type="checkbox" id="requireBank" /></label>
+      <label>Controller rumble <input type="checkbox" id="rumble" checked /></label>
       <section></section>
     </aside>
     <script type="module" src="/src/pit/main.ts"></script>

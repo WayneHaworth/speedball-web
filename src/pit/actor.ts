@@ -77,11 +77,12 @@ function stunCue(root: T.Group) {
   };
 }
 
-export function makeActor(scene: T.Scene, asset: GLTF, red: boolean) {
+export function makeActor(scene: T.Scene, asset: GLTF, red: boolean, runner = false) {
   const root = new T.Group();
   const cue = stunCue(root);
   const model = clone(asset.scene);
-  model.scale.setScalar(2.13157);
+  // Match the league rigs' standing head-to-ankle spans.
+  model.scale.setScalar(runner ? (2.03055 * 1.88) / 2.04 : 2.13157);
   const maps = new Map<T.Texture, T.Texture>();
   const mats = new Set<T.MeshStandardMaterial>();
   model.traverse((obj) => {
@@ -98,7 +99,17 @@ export function makeActor(scene: T.Scene, asset: GLTF, red: boolean) {
     mats.add(mat);
   });
   const tone = red ? 0xff4353 : 0x18c4ff;
-  const ring = new T.Mesh(new T.RingGeometry(0.8, 0.865, 72), new T.MeshBasicMaterial({ color: tone }));
+  const ring = new T.Mesh(
+    new T.RingGeometry(runner ? 0.62 : 0.8, runner ? 0.67 : 0.865, 72),
+    new T.MeshBasicMaterial({ color: tone }),
+  );
+  const playerRing = new T.Mesh(
+    new T.RingGeometry(0.75, 0.79, 72),
+    new T.MeshBasicMaterial({ color: 0xffffff }),
+  );
+  playerRing.rotation.x = -Math.PI / 2;
+  playerRing.position.y = 0.017;
+  root.add(playerRing);
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.015;
   const arrow = new T.Mesh(new T.PlaneGeometry(0.32, 0.32), new T.MeshBasicMaterial({ color: 0xffffff }));
@@ -137,10 +148,18 @@ export function makeActor(scene: T.Scene, asset: GLTF, red: boolean) {
     flash = 0,
     lean = 0;
   return {
+    root,
     flash() {
       flash = 0.48;
     },
-    update(p: Fighter, time: number, dt: number, carried: T.Object3D | null) {
+    update(
+      p: Fighter,
+      time: number,
+      dt: number,
+      carried: T.Object3D | null,
+      finisher: boolean,
+      marker: number,
+    ) {
       if (time === 0) {
         flash = 0;
         gait = 0;
@@ -150,8 +169,8 @@ export function makeActor(scene: T.Scene, asset: GLTF, red: boolean) {
       gait += (dt * Math.min(speed, 10)) / 5.42;
       cue(p, time);
       const missed = p.recovery > 0 && !p.recoil;
-      const sliding = p.slide && (p.dash > 0 || p.recovery > (missed ? 0.3 : 0.065));
-      const gettingUp = missed && p.slide && !sliding;
+      const sliding = p.slide && (p.dash > 0 || p.recovery > 0.3);
+      const gettingUp = p.slide && !sliding;
       const state = p.stun
         ? 'hit'
         : p.down || sliding || gettingUp
@@ -209,11 +228,14 @@ export function makeActor(scene: T.Scene, asset: GLTF, red: boolean) {
       }
       if (p.stun) spine.rotateZ(Math.sin(time * 13) * 0.18);
       ring.visible = !p.down;
+      playerRing.visible = (marker !== 0 || finisher) && !p.down && !missed;
+      playerRing.material.color.setHex(finisher ? 0xffdb24 : marker || 0xffffff);
+      playerRing.scale.setScalar(runner ? 0.77 : 1);
       ring.material.color.setHex(p.tell || p.charge >= 0.43 ? 0xffed96 : missed ? 0x434957 : tone);
       ring.scale.setScalar(p.tell ? 1 + p.tell : 1);
-      arrow.visible = !p.down && !p.stun && !missed && (!red || !!p.tell || !!p.charge);
+      arrow.visible = !p.down && !p.stun && !missed && (marker !== 0 || !!p.tell || !!p.charge);
       arrow.scale.z = 1 + p.charge * 4;
-      arrow.material.color.setHex(p.charge ? 0xffcd42 : red ? 0xff5c59 : 0xffffff);
+      arrow.material.color.setHex(p.charge ? 0xffcd42 : marker || tone);
       blob.scale.set(1, 1 + fall * 0.65, 1);
       mats.forEach((m) => m.emissive.setRGB(flash, flash * 0.47, flash * 0.26));
       flash = Math.max(0, flash - dt * 6);

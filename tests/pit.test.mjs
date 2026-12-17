@@ -198,8 +198,58 @@ test('a stunned player cannot tackle or collect the rebound and recovers without
   assert.equal(p.ball.owner, 0);
 });
 
-test('a live bank shot can still stun a player', () => {
-  const pit = new Pit({ ...defaults, bot: 0 });
+test('at equal impact speed a bank extends stun by half without changing the hit', () => {
+  function strike(banked) {
+    const p = new Pit({ ...defaults, bot: 0 });
+    Object.assign(p.ball, { owner: -1, shooter: 0, live: true, x: 2.3, vx: 20, banked });
+    advance(p, 1);
+    return p;
+  }
+  const direct = strike(false);
+  const bank = strike(true);
+  assert.ok(direct.players[1].stun > 0);
+  assert.equal(bank.players[1].stun, direct.players[1].stun * 1.5);
+  assert.equal(bank.players[1].vx, direct.players[1].vx);
+  assert.equal(bank.freeze, direct.freeze);
+  assert.deepEqual(bank.score, direct.score);
+  assert.equal(bank.ball.vx, direct.ball.vx);
+});
+
+test('bank-only rules turn even point-blank direct throws into catches and reset on release', () => {
+  const pit = new Pit({ ...defaults, bot: 0, requireBank: true });
+  pit.ball.banked = true;
+  pit.players[1].x = -1.5;
+  advance(pit, 1, { throw: true });
+  advance(pit, 18);
+  assert.equal(pit.ball.owner, 1);
+  assert.equal(pit.players[1].stun, 0);
+  assert.deepEqual(
+    pit.events.map((e) => e.kind),
+    ['launch', 'catch'],
+  );
+});
+
+test('a floor bounce alone cannot arm a bank shot', () => {
+  const pit = new Pit({ ...defaults, bot: 0, requireBank: true });
+  Object.assign(pit.ball, { owner: -1, shooter: 0, live: true, x: 1.8, y: 0.21, vy: -4, vx: 20 });
+  advance(pit, 5);
+  assert.equal(pit.ball.owner, 1);
+  assert.equal(pit.players[1].stun, 0);
+});
+
+test('the bot can score off the boards with bank-only rules', () => {
+  const pit = new Pit({ ...defaults, requireBank: true });
+  pit.ball.owner = 1;
+  advance(pit, 220);
+  assert.deepEqual(
+    pit.events.slice(0, 3).map((e) => e.kind),
+    ['launch', 'bounce', 'strike'],
+  );
+  assert.deepEqual(pit.score, [0, 1]);
+});
+
+test('a live bank shot can still stun a player with bank-only rules', () => {
+  const pit = new Pit({ ...defaults, bot: 0, requireBank: true });
   pit.players[0].x = -4;
   pit.players[1].x = 4.6;
   advance(pit, 60, { x: 1, z: -1, throw: true });
@@ -216,9 +266,47 @@ test('the bot strips the carrier, recovers the ball and scores by sliding into t
   assert.deepEqual(p.score, [0, 0]);
   advance(p, 440);
   const log = p.events.map((e) => e.kind).filter((k) => k !== 'bounce' && k !== 'slam');
-  assert.deepEqual(log.slice(0, 7), ['rush', 'hit', 'catch', 'launch', 'strike', 'rush', 'hit']);
+  assert.deepEqual(log.slice(0, 8), ['rush', 'hit', 'catch', 'launch', 'strike', 'rush', 'eject', 'hit']);
   assert.deepEqual(p.score, [0, 1]);
   assert.deepEqual(new Pit(p.tune).score, [0, 0]);
+});
+
+test('scoring ejects a held or loose ball and keeps it neutral until both players are up', () => {
+  for (const owner of [0, -1]) {
+    const pit = new Pit({ ...defaults, bot: 0 });
+    const [scorer, victim] = pit.players;
+    victim.x = -1.6;
+    victim.stun = victim.stunLength = 0.8;
+    Object.assign(pit.ball, { owner, x: 4, z: 1 });
+    advance(pit, 1, { smash: true });
+    const b = pit.ball;
+    assert.deepEqual(pit.score, [1, 0]);
+    assert.equal(b.owner, -1);
+    assert.ok(!b.live && b.scramble && b.x * b.vx < 0);
+    assert.equal(scorer.recovery, 0.8);
+    assert.equal(pit.events.find((e) => e.kind === 'eject').x, owner === 0 ? scorer.x : 4);
+    advance(pit, 150);
+    assert.ok(!scorer.recovery && victim.down && b.scramble);
+    assert.ok(pit.events.some((e) => e.kind === 'bounce'));
+    Object.assign(b, { x: scorer.x, z: scorer.z, y: 0.2, vx: 0, vy: 0, vz: 0 });
+    advance(pit, 1);
+    assert.equal(b.owner, -1);
+    advance(pit, 100);
+    assert.ok(!b.scramble && !victim.down);
+    assert.equal(b.owner, 0);
+  }
+});
+
+test('the player who conceded can beat the bot to the rebound without a restart', () => {
+  const pit = new Pit();
+  for (let i = 0; i < 750; i++) {
+    const [you] = pit.players;
+    const b = pit.ball;
+    pit.tick(pit.score[1] ? { ...neutral, x: b.x - you.x, z: b.z - you.z, sprint: true } : neutral);
+    if (pit.score[1] && b.owner >= 0) break;
+  }
+  assert.deepEqual(pit.score, [0, 1]);
+  assert.equal(pit.ball.owner, 0);
 });
 
 test('a slide that lands after stun expires earns no points', () => {

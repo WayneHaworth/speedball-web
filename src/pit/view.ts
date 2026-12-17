@@ -162,8 +162,17 @@ export async function makeView() {
       }
     }
 
-  const gltf = await new GLTFLoader().loadAsync('./assets/models/brawler_league.glb');
-  const actors = [makeActor(scene, gltf, false), makeActor(scene, gltf, true)];
+  const loader = new GLTFLoader();
+  const [gltf, runner] = await Promise.all([
+    loader.loadAsync('./assets/models/brawler_league.glb'),
+    loader.loadAsync('./assets/models/runner_league.glb'),
+  ]);
+  const actors = [
+    makeActor(scene, gltf, false),
+    makeActor(scene, gltf, true),
+    makeActor(scene, runner, false, true),
+    makeActor(scene, runner, true, true),
+  ];
   const ball = new T.Mesh(
     new T.SphereGeometry(0.208, 32, 24),
     new T.MeshStandardMaterial({
@@ -205,7 +214,20 @@ export async function makeView() {
   });
   let kick = 0;
   const impulse = new T.Vector3();
+  const savePulse = new T.Mesh(
+    new T.RingGeometry(0.94, 1, 64),
+    new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false }),
+  );
+  savePulse.rotation.x = -Math.PI / 2;
+  savePulse.visible = false;
+  scene.add(savePulse);
+  let pulseTime = 0;
   function effect(e: Impact, pit: Pit) {
+    if (e.kind === 'save') {
+      pulseTime = 0.36;
+      savePulse.position.set(e.x, 0.035, e.z);
+      return;
+    }
     const hard = e.kind === 'hit' || e.kind === 'slam' || e.kind === 'strike';
     if (hard) {
       const index = pit.players.findIndex(
@@ -239,11 +261,28 @@ export async function makeView() {
       f.life = 0.13 + Math.random() * 0.2;
     }
   }
-  return (pit: Pit, dt: number, realDt: number) => {
+  return (pit: Pit, dt: number, realDt: number, local = 0, second = -1) => {
     counters.forEach((update, i) => update(pit.score[i], realDt));
     for (const e of pit.events) effect(e, pit);
+    pulseTime = pit.time ? Math.max(0, pulseTime - realDt) : 0;
+    savePulse.visible = pulseTime > 0;
+    savePulse.material.opacity = pulseTime / 0.36;
+    savePulse.scale.setScalar(1.95 - pulseTime * 2.5);
     const b = pit.ball;
-    actors.forEach((actor, i) => actor.update(pit.players[i], pit.time, dt, b.owner === i ? ball : null));
+    actors.forEach((actor, i) => {
+      actor.root.visible = !!pit.players[i];
+      if (!actor.root.visible) return;
+      const player = pit.players[i];
+      const finisher = pit.doubles && pit.players.some((target) => pit.canFinish(player, target));
+      actor.update(
+        player,
+        pit.time,
+        dt,
+        b.owner === i ? ball : null,
+        finisher,
+        i === local ? 0xffffff : i === second ? 0x70ffad : 0,
+      );
+    });
     if (b.owner < 0) {
       ball.position.set(b.x, b.y, b.z);
       ball.rotation.x += b.vz * dt * 3;
@@ -252,9 +291,14 @@ export async function makeView() {
     ballShadow.visible = b.owner < 0;
     ballShadow.position.set(b.x, 0.011, b.z);
     ballShadow.material.opacity = 1 - b.y * 0.28;
+    ball.material.emissive.setHex(b.scramble ? 0xffefac : 0x8f3900);
     trail.forEach((t, i) => {
-      t.visible = b.live;
-      if (b.live) t.position.set(b.x - b.vx * 0.006 * i, b.y - b.vy * 0.006 * i, b.z - b.vz * 0.006 * i);
+      t.visible = b.live || b.scramble;
+      if (!t.visible) return;
+      t.material.color.setHex(
+        b.scramble ? 0xfff6ce : b.banked ? 0xffd733 : pit.canStun ? 0xff9030 : 0xa7b7c9,
+      );
+      t.position.set(b.x - b.vx * 0.006 * i, b.y - b.vy * 0.006 * i, b.z - b.vz * 0.006 * i);
     });
     if (!pit.time) {
       kick = 0;

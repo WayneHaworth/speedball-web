@@ -62,6 +62,13 @@ export function sound(e: Impact) {
     src.stop(t + seconds);
   }
   switch (e.kind) {
+    case 'save':
+      boom(480, 960, 0.14, 0.32);
+      break;
+    case 'eject':
+      boom(270, 820, 0.12, 0.38);
+      crack(950, 0.32, 0.3);
+      break;
     case 'strike':
       boom(320, 95, 0.35, 0.16);
       boom(1090, 920, 0.095, 0.38);
