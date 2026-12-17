@@ -27,16 +27,19 @@ const controls: [Exclude<keyof Tuning, 'requireBank'>, string, number, number, n
   ['pop', 'Ball pop', 5, 16, 0.5],
   ['stun', 'Ball stun', 0.4, 2, 0.05],
   ['heavy', 'Heavy knockback', 1, 2.5, 0.05],
-  ['pause', 'Hit pause', 0, 0.15, 0.005],
+  ['pause', 'Screen freeze', 0, 0.15, 0.001],
   ['recovery', 'Miss recovery', 0.75, 1.5, 0.05],
   ['throwSpeed', 'Throw speed', 18, 44, 1],
   ['shake', 'Camera kick', 0, 2, 0.1],
   ['bot', 'AI players', 0, 1, 1],
 ];
-const store = 'pit.tune.v1';
+const store = 'pit.tune.v2';
 let saved: Partial<Tuning> = {};
 try {
-  saved = JSON.parse(localStorage.getItem(store) || '{}') || {};
+  const current = localStorage.getItem(store);
+  saved = JSON.parse(current || localStorage.getItem('pit.tune.v1') || '{}') || {};
+  // Old saves included automatically randomized freeze times.
+  if (!current) delete saved.pause;
 } catch {}
 const requireBank = panel.querySelector<HTMLInputElement>('#requireBank')!;
 tune.requireBank = saved.requireBank === true;
@@ -86,12 +89,25 @@ for (const [key, title, min, max, step] of controls) {
     sync();
     saveTuning();
   };
-  panel.querySelector('section')!.append(label, field);
+  if (key === 'pause') {
+    for (const preset of panel.querySelectorAll<HTMLButtonElement>('[data-pause]')) {
+      const seconds = Number(preset.dataset.pause);
+      const mark = () => preset.setAttribute('aria-pressed', String(display.pause === seconds));
+      preset.onclick = () => {
+        tune.pause = seconds;
+        refreshTuning();
+      };
+      refresh.push(mark);
+      field.addEventListener('input', mark);
+    }
+  }
+  const group = key === 'pause' ? '#contact' : 'section';
+  panel.querySelector(group)!.append(label, field);
 }
 refreshTuning();
 document.querySelector('#randomize')!.addEventListener('click', () => {
   for (const [key, , min, max, step] of controls) {
-    if (key === 'bot') continue;
+    if (key === 'bot' || key === 'pause') continue;
     const steps = Math.round((max - min) / step);
     const index = Math.floor(Math.random() * (steps + 1));
     tune[key] = Number((min + index * step).toFixed(3));

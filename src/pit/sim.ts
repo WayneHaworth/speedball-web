@@ -9,7 +9,7 @@ export const defaults = {
   pop: 10,
   stun: 1,
   heavy: 1.65,
-  pause: 0.066,
+  pause: 0,
   recovery: 0.95,
   throwSpeed: 31,
   shake: 1,

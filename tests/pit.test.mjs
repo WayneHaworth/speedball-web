@@ -60,7 +60,7 @@ test('opening tackle keeps possession and has a distinct wall impact. A run-up h
 });
 
 test('a tackle strips a carrier and pauses simulation before the victim slides', () => {
-  const pit = new Pit({ ...defaults, bot: 0 });
+  const pit = new Pit({ ...defaults, bot: 0, pause: 0.066 });
   pit.players[1].x = -1.6;
   pit.ball.owner = 1;
   advance(pit, 1, { smash: true });
@@ -71,6 +71,23 @@ test('a tackle strips a carrier and pauses simulation before the victim slides',
   assert.equal(pit.players[1].x, before);
   advance(pit, 10);
   assert.ok(pit.players[1].x > before);
+});
+
+test('default impacts keep the clock moving while players still stagger, recover and slam into walls', () => {
+  const pit = new Pit({ ...defaults, bot: 0 });
+  pit.players[1].x = -1.6;
+  pit.ball.owner = 1;
+  advance(pit, 1, { smash: true });
+  assert.equal(pit.players[0].recovery, 0.145);
+  assert.ok(pit.players[1].down);
+  advance(pit, 100);
+  assert.ok(pit.events.some((e) => e.kind === 'slam'));
+  assert.ok(Math.abs(pit.time - 101 * STEP) < 1e-8);
+  const throwing = new Pit({ ...defaults, bot: 0 });
+  advance(throwing, 1, { throw: true });
+  advance(throwing, 65);
+  assert.ok(throwing.players[1].stun);
+  assert.ok(Math.abs(throwing.time - 66 * STEP) < 1e-8);
 });
 
 test('a strip pops above head height and clears the tackle, with a bigger spill from a run-up', () => {
@@ -124,8 +141,10 @@ test('a throw can punish a missed slide immediately, while a clean hit recovers 
   assert.ok(pit.players[0].stun > 0);
   const hit = new Pit();
   advance(hit, 1, { smash: true });
-  advance(hit, 29);
+  for (let i = 0; i < 29 && !hit.players[1].down; i++) advance(hit, 1);
   assert.equal(hit.players[0].recovery, 0.145);
+  advance(hit, 1);
+  assert.equal(hit.players[0].recovery, 0.145 - STEP);
 });
 
 test('ball strikes leave a standing target vulnerable, with longer stuns from charged throws', () => {

@@ -100,7 +100,8 @@
         font-size: 12px;
         font-weight: 600;
       }
-      #randomize {
+      #randomize,
+      #pauses [aria-pressed='true'] {
         background: #39bbff;
         color: #081829;
       }
@@ -236,6 +237,12 @@
     </section>
     <aside hidden>
       <header>Impact tuning<button id="close" aria-label="Close">✕</button></header>
+      <div id="contact"></div>
+      <div class="actions" id="pauses" aria-label="Screen freeze presets">
+        <button data-pause="0">Off</button>
+        <button data-pause="0.015">Light</button>
+        <button data-pause="0.066">Original</button>
+      </div>
       <div class="actions">
         <button id="randomize">Randomize</button>
         <button id="restore">Reset to defaults</button>
