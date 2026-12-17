@@ -9,7 +9,8 @@
     "dev:all": "concurrently -n WEB,NET -c cyan,yellow \"npm run dev\" \"npm run server\"",
     "test": "node --import tsx --test tests/*.test.mjs",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host"
+    "preview": "vite preview --host",
+    "pit": "vite --host 127.0.0.1 --port 5230 --open /pit.html"
   },
   "dependencies": {
     "peerjs": "^1.5.5",

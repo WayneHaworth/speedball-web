@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>The Pit · 1v1</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #14171d;
+        color: #e6ecf3;
+        font: 14px system-ui;
+        overflow: hidden;
+        user-select: none;
+      }
+      #status {
+        position: fixed;
+        inset: 46% 0 auto;
+        text-align: center;
+      }
+      footer {
+        position: fixed;
+        bottom: 0;
+        width: 100%;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 1.7em;
+        background: #14171de8;
+        font-size: clamp(11px, 1.45vh, 15px);
+        padding: 9px;
+        color: #b4bdca;
+      }
+      b {
+        margin-right: 5px;
+        color: white;
+      }
+      aside {
+        position: fixed;
+        top: 14px;
+        right: 14px;
+        width: 250px;
+        padding: 18px;
+        background: #10131af5;
+        border: 1px solid #48505c;
+        border-radius: 8px;
+        max-height: 92vh;
+        overflow: auto;
+      }
+      header,
+      label {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      header {
+        font-weight: 750;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+      }
+      label {
+        margin: 12px 0 2px;
+        font-size: 13px;
+      }
+      output {
+        color: #68d7ff;
+        font-variant-numeric: tabular-nums;
+      }
+      input {
+        width: 100%;
+        accent-color: #39bbff;
+        cursor: pointer;
+        margin: 0;
+      }
+      button {
+        background: #303b49;
+        color: white;
+        border: none;
+        padding: 5px 9px;
+        cursor: pointer;
+        border-radius: 4px;
+      }
+      .actions {
+        display: flex;
+        gap: 6px;
+        margin-top: 12px;
+      }
+      .actions button {
+        flex: auto;
+        padding: 9px 4px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      #randomize {
+        background: #39bbff;
+        color: #081829;
+      }
+      button:hover {
+        filter: brightness(1.15);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="status">Loading the pit…</div>
+    <footer></footer>
+    <aside hidden>
+      <header>Impact tuning<button id="close" aria-label="Close">✕</button></header>
+      <div class="actions">
+        <button id="randomize">Randomize</button>
+        <button id="restore">Reset to defaults</button>
+      </div>
+      <section></section>
+    </aside>
+    <script type="module" src="/src/pit/main.ts"></script>
+  </body>
+</html>

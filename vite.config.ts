@@ -7,6 +7,7 @@ export default defineConfig({
     strictPort: false,
   },
   build: {
+    rollupOptions: { input: { main: 'index.html', pit: 'pit.html' } },
     target: 'esnext',
   },
   optimizeDeps: {
